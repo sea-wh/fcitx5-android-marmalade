@@ -4,6 +4,8 @@
  */
 package org.fcitx.fcitx5.android
 
+import dagger.hilt.android.HiltAndroidApp
+
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -31,6 +33,7 @@ import org.fcitx.fcitx5.android.utils.userManager
 import timber.log.Timber
 import kotlin.system.exitProcess
 
+@HiltAndroidApp
 class FcitxApplication : Application() {
 
     val coroutineScope = MainScope() + CoroutineName("FcitxApplication")
@@ -121,7 +124,21 @@ class FcitxApplication : Application() {
         instance = this
         // we don't have AppPrefs available yet
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-        Timber.setupForest(verbose = sharedPrefs.getBoolean("verbose_log", false))
+        // Migrate the previous spacious defaults once in the actual active
+        // preferences, not just the device-encrypted mirror.
+        if (!sharedPrefs.getBoolean("compact_key_margins_v1", false)) {
+            sharedPrefs.edit(commit = true) {
+                if (sharedPrefs.getInt("key_horizontal_margin", 3) in 2..3)
+                    putInt("key_horizontal_margin", 1)
+                if (sharedPrefs.getInt("key_vertical_margin", 7) in setOf(4, 7))
+                    putInt("key_vertical_margin", 2)
+                putBoolean("compact_key_margins_v1", true)
+            }
+        }
+        if (!BuildConfig.DEBUG && sharedPrefs.getBoolean("verbose_log", false)) {
+            sharedPrefs.edit(commit = true) { putBoolean("verbose_log", false) }
+        }
+        Timber.setupForest(verbose = BuildConfig.DEBUG && sharedPrefs.getBoolean("verbose_log", false))
 
         Timber.d("isDirectBootMode=$isDirectBootMode")
 
@@ -141,14 +158,16 @@ class FcitxApplication : Application() {
             AppPrefs.getInstance().syncToDeviceEncryptedStorage()
             ThemeManager.syncToDeviceEncryptedStorage()
         }
-        ContextCompat.registerReceiver(
-            this,
-            restartFcitxInstanceReceiver,
-            IntentFilter(ACTION_RESTART_FCITX_INSTANCE),
-            PERMISSION_TEST_INPUT_METHOD,
-            null,
-            ContextCompat.RECEIVER_EXPORTED
-        )
+        if (BuildConfig.DEBUG) {
+            ContextCompat.registerReceiver(
+                this,
+                restartFcitxInstanceReceiver,
+                IntentFilter(ACTION_RESTART_FCITX_INSTANCE),
+                PERMISSION_TEST_INPUT_METHOD,
+                null,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

@@ -16,6 +16,7 @@ import androidx.annotation.StringRes
 import androidx.core.view.MenuProvider
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceCategory
+import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.ui.common.PaddingPreferenceFragment
 import org.fcitx.fcitx5.android.ui.main.settings.SettingsRoute
@@ -43,8 +44,10 @@ class MainFragment : PaddingPreferenceFragment() {
             menu.item(R.string.faq) {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Const.faqUrl)))
             }
-            menu.item(R.string.developer) {
-                navigateWithAnim(SettingsRoute.Developer)
+            if (BuildConfig.DEBUG) {
+                menu.item(R.string.developer) {
+                    navigateWithAnim(SettingsRoute.Developer)
+                }
             }
             menu.item(R.string.about) {
                 navigateWithAnim(SettingsRoute.About)

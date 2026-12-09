@@ -8,6 +8,13 @@
 # disable obfuscation
 -dontobfuscate
 
+# Release APK: remove verbose/debug/info diagnostic logging, keep warnings and errors.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
 # Keep JNI interface
 -keep class org.fcitx.fcitx5.android.core.* { *; }
 -keep class org.fcitx.fcitx5.android.data.pinyin.customphrase.PinyinCustomPhrase {

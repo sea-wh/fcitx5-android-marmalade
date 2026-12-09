@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <application>
+        <!-- The Marmalade settings UI is internal to the combined Fcitx APK.
+             Its VoiceInputService is deliberately NOT registered as a second IME. -->
+        <activity
+            android:name="app.marmalade.stt.MainActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.MarmaladeStt" />
+
+        <activity-alias
+            android:name="app.marmalade.stt.SettingsActivity"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:targetActivity="app.marmalade.stt.MainActivity"
+            android:theme="@style/Theme.MarmaladeStt" />
+
+        <activity
+            android:name="app.marmalade.stt.ime.MicPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.MarmaladeStt.Translucent" />
+
+        <service
+            android:name="app.marmalade.stt.install.ModelDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>

@@ -1,9 +1,9 @@
 pluginManagement {
     includeBuild("build-logic")
     repositories {
-        gradlePluginPortal()
         google()
         mavenCentral()
+        gradlePluginPortal()
     }
 }
 
@@ -25,6 +25,12 @@ include(":lib:libime")
 include(":lib:fcitx5-chinese-addons")
 include(":codegen")
 include(":app")
+
+include(":marmalade-textproc")
+project(":marmalade-textproc").projectDir = file("marmalade/textproc")
+include(":marmalade-ui")
+project(":marmalade-ui").projectDir = file("marmalade-ui")
+include(":marmalade-stt")
 include(":lib:plugin-base")
 include(":plugin:anthy")
 include(":plugin:clipboard-filter")

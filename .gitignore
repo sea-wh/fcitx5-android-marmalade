@@ -65,8 +65,8 @@ captures/
 
 # Keystore files
 # Uncomment the following lines if you do not want to check your keystore files in.
-#*.jks
-#*.keystore
+*.jks
+*.keystore
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild
@@ -102,3 +102,39 @@ lint/tmp/
 
 ### Kotlin ###
 .kotlin/
+
+# Local testing, downloads and build helpers (not part of the source release)
+/artifacts/
+*.hprof
+*.iml
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+google-services.json
+secrets.properties
+keystore.properties
+/local.properties
+**/local.properties
+
+# Reproducible handwriting model, prepared by scripts/prepare-handwriting.py
+/app/src/main/assets/handwriting/handwriting-zh_CN.model
+
+# Local scripts, temporary files and Android diagnostics
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.dmp
+*.trace
+*.heapdump
+*.tmp
+*.swp
+Thumbs.db
+Desktop.ini
+/.local/
+/local-backup/
+/test-results/

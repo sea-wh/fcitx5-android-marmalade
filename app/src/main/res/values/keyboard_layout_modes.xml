@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="choose_keyboard_layout">Choose keyboard layout</string>
+    <string name="layout_pinyin_nine">Chinese pinyin (9 keys)</string>
+    <string name="layout_pinyin_full">Chinese pinyin (26 keys)</string>
+    <string name="layout_english_full">English (26 keys)</string>
+    <string name="layout_number_nine">Numeric keypad</string>
+    <string name="layout_engine_unavailable">Input engine is unavailable</string>
+    <string name="layout_handwriting">Chinese handwriting</string>
+    <string name="handwriting_hint">Write one character, then choose a candidate</string>
+    <string name="handwriting_recognizing">Recognizing…</string>
+    <string name="handwriting_no_candidates">No candidates; try again</string>
+    <string name="handwriting_error">Handwriting recognition unavailable</string>
+    <string name="handwriting_undo">Undo</string>
+    <string name="handwriting_clear">Clear</string>
+    <string name="handwriting_space">Space</string>
+    <string name="handwriting_delete">Delete</string>
+    <string name="handwriting_return">Keyboard</string>
+</resources>

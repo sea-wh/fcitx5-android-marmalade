@@ -7,13 +7,11 @@ package org.fcitx.fcitx5.android.input.bar
 import android.graphics.Color
 import android.os.Build
 import android.util.Size
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestion
 import android.view.inputmethod.InlineSuggestionsResponse
-import android.view.inputmethod.InputMethodSubtype
 import android.widget.FrameLayout
 import android.widget.ViewAnimator
 import android.widget.inline.InlineContentView
@@ -21,6 +19,7 @@ import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -48,6 +47,7 @@ import org.fcitx.fcitx5.android.input.bar.ui.CandidateUi
 import org.fcitx.fcitx5.android.input.bar.ui.IdleUi
 import org.fcitx.fcitx5.android.input.bar.ui.TitleUi
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
+import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.candidates.expanded.ExpandedCandidateStyle
 import org.fcitx.fcitx5.android.input.candidates.expanded.window.FlexboxExpandedCandidateWindow
@@ -60,6 +60,9 @@ import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.editing.TextEditingWindow
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
+import org.fcitx.fcitx5.android.input.keyboard.KeyAction
+import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
+import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.keyboard.CustomGestureView
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.popup.PopupComponent
@@ -67,7 +70,6 @@ import org.fcitx.fcitx5.android.input.status.StatusAreaWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.AppUtil
-import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.must
 import splitties.bitflags.hasFlag
@@ -104,13 +106,15 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val expandToolbarByDefault by prefs.keyboard.expandToolbarByDefault
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
     private val showVoiceInputButton by prefs.keyboard.showVoiceInputButton
-    private val preferredVoiceInput by prefs.keyboard.preferredVoiceInput
 
     private var clipboardTimeoutJob: Job? = null
+    private var voiceListeningJob: Job? = null
+    private var voiceStateAttachListener: View.OnAttachStateChangeListener? = null
 
     private var isClipboardFresh: Boolean = false
     private var isInlineSuggestionPresent: Boolean = false
     private var isCapabilityFlagsPassword: Boolean = false
+    private var isPasswordInput: Boolean = false
     private var isKeyboardLayoutNumber: Boolean = false
     private var isToolbarManuallyToggled: Boolean = false
 
@@ -254,13 +258,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         } else false
     }
 
-    private var voiceInputSubtype: Pair<String, InputMethodSubtype>? = null
-
-    private val switchToVoiceInputCallback = View.OnClickListener {
-        val (id, subtype) = voiceInputSubtype ?: return@OnClickListener
-        InputMethodUtil.switchInputMethod(service, id, subtype)
-    }
-
     private val idleUi: IdleUi by lazy {
         IdleUi(context, theme, popup, commonKeyActionListener).apply {
             menuButton.setOnClickListener {
@@ -290,21 +287,40 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 swipeThresholdX = swipeThresholdY
                 onGestureListener = swipeHideKeyboardCallback
             }
-            buttonsUi.apply {
-                undoButton.setOnClickListener {
-                    service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true)
+            micButton.apply {
+                setOnClickListener {
+                    service.toggleMarmaladeVoiceInput()
                 }
-                redoButton.setOnClickListener {
-                    service.sendCombinationKeyEvents(KeyEvent.KEYCODE_Z, ctrl = true, shift = true)
+                setOnLongClickListener {
+                    service.openMarmaladeVoiceSettings()
+                    true
+                }
+            }
+            buttonsUi.apply {
+                moreButton.setOnClickListener {
+                    windowManager.attachWindow(StatusAreaWindow())
+                }
+                emojiButton.setOnClickListener {
+                    commonKeyActionListener.listener.onKeyAction(
+                        KeyAction.PickerSwitchAction(PickerWindow.Key.Emoji),
+                        KeyActionListener.Source.Keyboard
+                    )
+                }
+                keyboardButton.setOnClickListener {
+                    (windowManager.getEssentialWindow(KeyboardWindow) as KeyboardWindow).showLayoutPicker()
+                }
+                keyboardButton.setOnLongClickListener {
+                    commonKeyActionListener.listener.onKeyAction(
+                        KeyAction.ShowInputMethodPickerAction,
+                        KeyActionListener.Source.Keyboard
+                    )
+                    true
                 }
                 cursorMoveButton.setOnClickListener {
                     windowManager.attachWindow(TextEditingWindow())
                 }
                 clipboardButton.setOnClickListener {
                     windowManager.attachWindow(ClipboardWindow())
-                }
-                moreButton.setOnClickListener {
-                    windowManager.attachWindow(StatusAreaWindow())
                 }
             }
             clipboardUi.suggestionView.apply {
@@ -429,26 +445,53 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.addOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
+        service.let { ime ->
+            voiceListeningJob?.cancel()
+            voiceStateAttachListener?.let(idleUi.root::removeOnAttachStateChangeListener)
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = Unit
+
+                override fun onViewDetachedFromWindow(view: View) {
+                    if (voiceStateAttachListener === this) {
+                        voiceListeningJob?.cancel()
+                        voiceListeningJob = null
+                        voiceStateAttachListener = null
+                    }
+                    view.removeOnAttachStateChangeListener(this)
+                }
+            }
+            voiceStateAttachListener = listener
+            idleUi.root.addOnAttachStateChangeListener(listener)
+            voiceListeningJob = service.lifecycleScope.launch {
+                ime.marmaladeVoiceListening.collect { idleUi.setVoiceRecording(it) }
+            }
+        }
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             idleUi.privateMode(info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
         }
-        isCapabilityFlagsPassword = toolbarNumRowOnPassword && capFlags.has(CapabilityFlag.Password)
+        isPasswordInput = capFlags.has(CapabilityFlag.Password)
+        isCapabilityFlagsPassword = toolbarNumRowOnPassword && isPasswordInput
         isInlineSuggestionPresent = false
         numberRowState = NumberRowState.Auto
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             idleUi.inlineSuggestionsBar.clear()
         }
-        voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
-        val shouldShowVoiceInput =
-            showVoiceInputButton && voiceInputSubtype != null && !capFlags.has(CapabilityFlag.Password)
-        idleUi.setHideKeyboardIsVoiceInput(
-            shouldShowVoiceInput,
-            if (shouldShowVoiceInput) switchToVoiceInputCallback else hideKeyboardCallback
-        )
+        updateVoiceInputButtonVisibility()
+        // The small adjacent mic button is now the integrated Marmalade voice input.
+        idleUi.setHideKeyboardIsVoiceInput(false, hideKeyboardCallback)
         evalIdleUiState()
+    }
+
+    private fun updateVoiceInputButtonVisibility() {
+        idleUi.micButton.visibility =
+            if (showVoiceInputButton && !isPasswordInput && !isKeyboardLayoutNumber) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
     }
 
     override fun onPreeditEmptyStateUpdate(empty: Boolean) {
@@ -542,6 +585,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     fun onKeyboardLayoutSwitched(isNumber: Boolean) {
         isKeyboardLayoutNumber = isNumber
+        updateVoiceInputButtonVisibility()
         evalIdleUiState()
     }
 

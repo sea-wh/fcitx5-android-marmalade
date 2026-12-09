@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AGP also emits build-type resValue aliases into the test package.
+         The application resources are not linked into the test resource table. -->
+    <string name="app_name_debug">Fcitx5 instrumentation tests</string>
+    <item name="ic_launcher_debug" type="mipmap">@android:drawable/ic_menu_edit</item>
+    <item name="ic_launcher_round_debug" type="mipmap">@android:drawable/ic_menu_edit</item>
+</resources>

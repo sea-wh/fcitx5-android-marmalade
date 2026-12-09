@@ -34,7 +34,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
         return pref
     }
 
-    val keyBorder = switch(R.string.key_border, "key_border", false)
+    val keyBorder = switch(R.string.key_border, "key_border", true)
 
     val keyBorderStroke = switch(
         R.string.key_border_stroke, "key_border_stroke", false,
@@ -51,7 +51,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
             R.string.key_horizontal_margin,
             R.string.portrait,
             "key_horizontal_margin",
-            3,
+            1,
             R.string.landscape,
             "key_horizontal_margin_landscape",
             3,
@@ -71,7 +71,7 @@ class ThemePrefs(sharedPreferences: SharedPreferences) :
             R.string.key_vertical_margin,
             R.string.portrait,
             "key_vertical_margin",
-            7,
+            2,
             R.string.landscape,
             "key_vertical_margin_landscape",
             4,

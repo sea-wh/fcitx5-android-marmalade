@@ -19,6 +19,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.RawConfig
 import org.fcitx.fcitx5.android.data.quickphrase.QuickPhrase
 import org.fcitx.fcitx5.android.ui.main.AboutFragment
+import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.ui.main.DeveloperFragment
 import org.fcitx.fcitx5.android.ui.main.LicensesFragment
 import org.fcitx.fcitx5.android.ui.main.MainFragment
@@ -225,8 +226,10 @@ sealed class SettingsRoute : Parcelable {
             fragment<AdvancedSettingsFragment, Advanced> {
                 label = ctx.getString(R.string.advanced)
             }
-            fragment<DeveloperFragment, Developer> {
-                label = ctx.getString(R.string.developer)
+            if (BuildConfig.DEBUG) {
+                fragment<DeveloperFragment, Developer> {
+                    label = ctx.getString(R.string.developer)
+                }
             }
             fragment<LicensesFragment, License> {
                 label = ctx.getString(R.string.license)

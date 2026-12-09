@@ -291,6 +291,17 @@
     <string name="expand_candidates_list">展开候选词列表</string>
     <string name="hide_candidates_list">隐藏</string>
     <string name="switch_to_voice_input">切换到语音输入</string>
+    <string name="start_voice_input">开始语音输入</string>
+    <string name="stop_voice_input">停止语音输入</string>
+    <string name="voice_panel_starting">正在启动…</string>
+    <string name="voice_panel_listening">正在聆听…</string>
+    <string name="voice_panel_processing">正在识别…</string>
+    <string name="voice_return_pinyin">返回中文拼音</string>
+    <string name="voice_minimize">最小化语音键盘</string>
+    <string name="voice_model_required">请先在语音设置中下载并安装语音模型（中文模型约 1 GB）。</string>
+    <string name="voice_input_failed">语音输入失败：%1$s</string>
+    <string name="voice_unlock_required">请先解锁手机，再使用语音输入。</string>
+    <string name="voice_input_no_editor">当前没有可输入的文本框。</string>
     <string name="hide_keyboard">隐藏键盘</string>
     <string name="private_mode">隐私模式（点击以切换工具栏）</string>
     <string name="hide_toolbar">隐藏工具栏</string>

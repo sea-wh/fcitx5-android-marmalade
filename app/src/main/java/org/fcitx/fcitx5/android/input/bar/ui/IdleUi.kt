@@ -77,6 +77,10 @@ class IdleUi(
 
     val hideKeyboardButton = ToolButton(ctx, R.drawable.ic_baseline_arrow_drop_down_24, theme)
 
+    val micButton = ToolButton(ctx, R.drawable.ic_baseline_keyboard_voice_24, theme).apply {
+        contentDescription = ctx.getString(R.string.start_voice_input)
+    }
+
     val emptyBar = Space(ctx)
 
     val buttonsUi = ButtonsBarUi(ctx, theme)
@@ -123,9 +127,13 @@ class IdleUi(
             endOfParent()
             centerVertically()
         })
+        add(micButton, lParams(size, size) {
+            before(hideKeyboardButton)
+            centerVertically()
+        })
         add(animator, lParams(matchConstraints, matchParent) {
             after(menuButton)
-            before(hideKeyboardButton)
+            before(micButton)
             centerVertically()
         })
     }
@@ -180,6 +188,16 @@ class IdleUi(
             hideKeyboardButton.contentDescription = ctx.getString(R.string.hide_keyboard)
         }
         hideKeyboardButton.setOnClickListener(callback)
+    }
+
+    fun setVoiceRecording(recording: Boolean) {
+        micButton.setIcon(
+            if (recording) R.drawable.ic_baseline_stop_24
+            else R.drawable.ic_baseline_keyboard_voice_24
+        )
+        micButton.contentDescription = ctx.getString(
+            if (recording) R.string.stop_voice_input else R.string.start_voice_input
+        )
     }
 
     private fun clearAnimation() {

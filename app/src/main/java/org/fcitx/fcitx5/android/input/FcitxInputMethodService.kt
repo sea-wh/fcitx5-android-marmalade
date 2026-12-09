@@ -6,6 +6,32 @@
 package org.fcitx.fcitx5.android.input
 
 import android.annotation.SuppressLint
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.UserManager
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import javax.inject.Provider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOn
+import app.marmalade.stt.data.SpeechSettings
+import app.marmalade.stt.data.TextProcSettings
+import app.marmalade.stt.ime.ImeTextWriter
+import app.marmalade.stt.ime.MicPermissionActivity
+import app.marmalade.stt.ime.asEditorConnection
+import app.marmalade.stt.install.SttEngineCatalog
+import app.marmalade.stt.speech.ListenSurface
+import app.marmalade.stt.speech.LivePipeline
+import app.marmalade.stt.speech.SpeechEngineManager
+import app.marmalade.stt.speech.SttEvent
 import android.app.Dialog
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
@@ -45,6 +71,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxAPI
@@ -80,7 +107,238 @@ import splitties.resources.styledColor
 import timber.log.Timber
 import kotlin.math.max
 
+@AndroidEntryPoint
 class FcitxInputMethodService : LifecycleInputMethodService() {
+
+    @Inject
+    lateinit var speechEngineManagerProvider: Provider<SpeechEngineManager>
+
+    @Inject
+    lateinit var speechSettingsProvider: Provider<SpeechSettings>
+
+    @Inject
+    lateinit var textProcSettingsProvider: Provider<TextProcSettings>
+
+    private val _compactVoicePhase = MutableStateFlow(org.fcitx.fcitx5.android.input.voice.CompactVoicePhase.Hidden)
+    val compactVoicePhase = _compactVoicePhase.asStateFlow()
+    private var returnToPinyinAfterVoice = false
+
+    private val _marmaladeVoiceListening = MutableStateFlow(false)
+    val marmaladeVoiceListening: StateFlow<Boolean> = _marmaladeVoiceListening.asStateFlow()
+
+    private var marmaladeVoiceJob: Job? = null
+    private var marmaladeVoiceSessionId = 0L
+    private var marmaladeVoiceStopRequested = false
+    private var marmaladeListeningManager: SpeechEngineManager? = null
+    private var marmaladeVoiceHoldSessionId: Long? = null
+    private var marmaladeLivePipeline: LivePipeline? = null
+
+    private val marmaladeImeTextWriter by lazy {
+        ImeTextWriter { currentInputConnection?.asEditorConnection() }
+    }
+
+    private fun marmaladePipeline(): LivePipeline =
+        marmaladeLivePipeline ?: LivePipeline(lifecycleScope, textProcSettingsProvider.get())
+            .also { marmaladeLivePipeline = it }
+
+    /**
+     * One toolbar button toggles the on-device Marmalade recognizer.
+     * Partials are intentionally ignored: only finalized text is committed
+     * directly into the currently focused editor.
+     */
+    fun toggleMarmaladeVoiceInput() {
+        if (marmaladeVoiceJob?.isActive == true) {
+            // A held spacebar owns its session until the finger is released.
+            if (marmaladeVoiceHoldSessionId == null) requestMarmaladeVoiceStop()
+            return
+        }
+        startMarmaladeVoiceInput(held = false)
+    }
+
+    fun beginHeldMarmaladeVoiceInput(): Long? {
+        if (marmaladeVoiceJob?.isActive == true) return null
+        return startMarmaladeVoiceInput(held = true)
+    }
+
+    fun finishHeldMarmaladeVoiceInput(sessionId: Long, cancelled: Boolean) {
+        if (marmaladeVoiceHoldSessionId != sessionId || marmaladeVoiceSessionId != sessionId) return
+        if (cancelled) abortMarmaladeVoiceInput()
+        else requestMarmaladeVoiceStop()
+    }
+
+    fun minimizeVoiceInput() {
+        _compactVoicePhase.value = _compactVoicePhase.value.minimize()
+    }
+
+    fun expandVoiceInput() {
+        _compactVoicePhase.value = _compactVoicePhase.value.expand()
+    }
+
+    fun finishCompactVoiceInput(returnToPinyin: Boolean = false) {
+        if (!compactVoicePhase.value.active) return
+        returnToPinyinAfterVoice = returnToPinyinAfterVoice || returnToPinyin
+        requestMarmaladeVoiceStop()
+    }
+
+    private fun requestMarmaladeVoiceStop() {
+        if (marmaladeVoiceStopRequested) return
+        marmaladeVoiceStopRequested = true
+        _compactVoicePhase.value = _compactVoicePhase.value.stopRequested()
+        // Before the mic opens, the Listening event handles the pending stop.
+        // Do not construct the manager or wait on model initialization on the UI thread.
+        marmaladeListeningManager?.stop()
+    }
+
+    private fun startMarmaladeVoiceInput(held: Boolean): Long? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+            !getSystemService(UserManager::class.java).isUserUnlocked
+        ) {
+            Toast.makeText(this, R.string.voice_unlock_required, Toast.LENGTH_SHORT).show()
+            return null
+        }
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startActivity(
+                Intent(this, MicPermissionActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return null
+        }
+
+        val requestedAt = SystemClock.elapsedRealtime()
+        val sessionId = ++marmaladeVoiceSessionId
+        marmaladeListeningManager = null
+        marmaladeVoiceHoldSessionId = sessionId.takeIf { held }
+        returnToPinyinAfterVoice = false
+        marmaladeVoiceStopRequested = false
+        _marmaladeVoiceListening.value = true
+
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                // Provider construction reads DataStore synchronously, and the
+                // installed-model probe touches disk. Keep both off the IME UI thread.
+                val engines = withContext(Dispatchers.IO) {
+                    val speechSettings = speechSettingsProvider.get()
+                    val savedPrefs = speechSettings.current()
+                    if (savedPrefs.selectedEngineId == null && savedPrefs.recommendedEngineId == null) {
+                        speechSettings.setSelectedEngine(SttEngineCatalog.QWEN3)
+                    }
+                    speechEngineManagerProvider.get().takeIf { it.isReady() }
+                }
+                if (sessionId != marmaladeVoiceSessionId) return@launch
+                android.util.Log.i("SttTiming", "keyboard prepare=${SystemClock.elapsedRealtime() - requestedAt}ms")
+                if (engines == null) {
+                    openMarmaladeVoiceSettings()
+                    Toast.makeText(
+                        this@FcitxInputMethodService,
+                        R.string.voice_model_required,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@launch
+                }
+
+                if (currentInputConnection == null) {
+                    Toast.makeText(
+                        this@FcitxInputMethodService,
+                        R.string.voice_input_no_editor,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@launch
+                }
+
+                // Do not collapse the keyboard while the spacebar still owns a touch gesture.
+                _compactVoicePhase.value = org.fcitx.fcitx5.android.input.voice.CompactVoicePhase.start(held)
+                if (marmaladeVoiceStopRequested) {
+                    _compactVoicePhase.value = _compactVoicePhase.value.stopRequested()
+                }
+                engines.listen(ListenSurface.KEYBOARD, requestedAt = requestedAt, manualStop = held)
+                    .flowOn(Dispatchers.Default)
+                    .collect { event ->
+                        when (event) {
+                            SttEvent.Listening -> {
+                                marmaladeListeningManager = engines
+                                _compactVoicePhase.value = _compactVoicePhase.value.microphoneOpened()
+                                if (marmaladeVoiceStopRequested) engines.stop()
+                            }
+                            is SttEvent.Final -> {
+                                val pipeline = marmaladePipeline().get()
+                                if (sessionId != marmaladeVoiceSessionId ||
+                                    (held && !marmaladeVoiceStopRequested)
+                                ) return@collect
+                                marmaladeImeTextWriter.commitFinal(
+                                    event.text,
+                                    event.nearSilent,
+                                    pipeline,
+                                    event.silent
+                                )
+                            }
+                            is SttEvent.Error -> {
+                                marmaladeImeTextWriter.clearPartial()
+                                Toast.makeText(
+                                    this@FcitxInputMethodService,
+                                    event.message,
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            is SttEvent.NoSpeech -> marmaladeImeTextWriter.clearPartial()
+                            else -> Unit // no live partial text is shown on the keyboard
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Marmalade voice input failed")
+                Toast.makeText(
+                    this@FcitxInputMethodService,
+                    getString(R.string.voice_input_failed, e.message ?: ""),
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                if (sessionId == marmaladeVoiceSessionId) {
+                    marmaladeImeTextWriter.clearPartial()
+                    _marmaladeVoiceListening.value = false
+                    marmaladeVoiceJob = null
+                    marmaladeListeningManager = null
+                    marmaladeVoiceHoldSessionId = null
+                    marmaladeVoiceStopRequested = false
+                    val returnToPinyin = returnToPinyinAfterVoice
+                    returnToPinyinAfterVoice = false
+                    _compactVoicePhase.value = org.fcitx.fcitx5.android.input.voice.CompactVoicePhase.Hidden
+                    if (returnToPinyin) postFcitxJob {
+                        if (enabledIme().any { it.uniqueName == "pinyin" }) activateIme("pinyin")
+                    }
+                }
+            }
+        }
+
+        marmaladeVoiceJob = job
+        job.start()
+        return sessionId
+    }
+
+    fun openMarmaladeVoiceSettings() {
+        startActivity(
+            Intent().setClassName(packageName, "app.marmalade.stt.SettingsActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    /** Abort, rather than commit, an unfinished utterance when the editor or keyboard goes away. */
+    private fun abortMarmaladeVoiceInput() {
+        marmaladeVoiceSessionId++
+        marmaladeVoiceJob?.cancel()
+        marmaladeVoiceJob = null
+        marmaladeListeningManager = null
+        marmaladeVoiceHoldSessionId = null
+        marmaladeVoiceStopRequested = false
+        returnToPinyinAfterVoice = false
+        _compactVoicePhase.value = org.fcitx.fcitx5.android.input.voice.CompactVoicePhase.Hidden
+        _marmaladeVoiceListening.value = false
+        marmaladeImeTextWriter.clearPartial()
+    }
+
 
     private lateinit var fcitx: FcitxConnection
 
@@ -1048,6 +1306,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        inputView?.finishHandwriting()
+        abortMarmaladeVoiceInput()
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         decorLocationUpdated = false
         inputDeviceMgr.onFinishInputView()
@@ -1064,6 +1324,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
+        inputView?.finishHandwriting()
+        abortMarmaladeVoiceInput()
         Timber.d("onFinishInput")
         postFcitxJob {
             focus(false)
@@ -1072,6 +1334,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onUnbindInput() {
+        abortMarmaladeVoiceInput()
         cachedKeyEvents.evictAll()
         cachedKeyEventIndex = 0
         cursorUpdateIndex = 0
@@ -1084,6 +1347,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        abortMarmaladeVoiceInput()
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }

@@ -14,6 +14,15 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
+import android.widget.FrameLayout
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.KeyStates
+import org.fcitx.fcitx5.android.core.KeySym
+import org.fcitx.fcitx5.android.input.voice.CompactVoiceBar
+import org.fcitx.fcitx5.android.input.voice.VoiceRecordingToolbar
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.view.updateLayoutParams
@@ -35,6 +44,7 @@ import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase.DisplayMetrics
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase.RealSize
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
+import org.fcitx.fcitx5.android.input.handwriting.HandwritingWindow
 import org.fcitx.fcitx5.android.input.picker.emojiPicker
 import org.fcitx.fcitx5.android.input.picker.emoticonPicker
 import org.fcitx.fcitx5.android.input.picker.symbolPicker
@@ -106,7 +116,8 @@ class InputView(
     private val windowManager = InputWindowManager()
     private val kawaiiBar = KawaiiBarComponent()
     private val horizontalCandidate = HorizontalCandidateComponent()
-    private val keyboardWindow = KeyboardWindow()
+    private val keyboardWindow = KeyboardWindow { isT9 -> preedit.setT9Layout(isT9) }
+    private val handwritingWindow = HandwritingWindow()
     private val symbolPicker = symbolPicker()
     private val emojiPicker = emojiPicker()
     private val emoticonPicker = emoticonPicker()
@@ -202,6 +213,8 @@ class InputView(
     }
 
     val keyboardView: View
+    private lateinit var compactVoiceBar: CompactVoiceBar
+    private var compactVoiceJob: Job? = null
 
     init {
         // MUST call before any operation
@@ -214,6 +227,7 @@ class InputView(
 
         // make sure KeyboardWindow's view has been created before it receives any broadcast
         windowManager.addEssentialWindow(keyboardWindow, createView = true)
+        windowManager.addEssentialWindow(handwritingWindow)
         windowManager.addEssentialWindow(symbolPicker)
         windowManager.addEssentialWindow(emojiPicker)
         windowManager.addEssentialWindow(emoticonPicker)
@@ -224,7 +238,18 @@ class InputView(
 
         customBackground.imageDrawable = theme.backgroundDrawable(keyBorder)
 
-        keyboardView = constraintLayout {
+        val recordingToolbar = VoiceRecordingToolbar(
+            themedContext, theme,
+            onStop = { service.finishCompactVoiceInput() },
+            onMinimize = { service.minimizeVoiceInput() }
+        )
+        val normalTopBar = FrameLayout(themedContext).apply {
+            id = View.generateViewId()
+            addView(kawaiiBar.view, FrameLayout.LayoutParams(matchParent, matchParent))
+            addView(recordingToolbar, FrameLayout.LayoutParams(matchParent, matchParent))
+        }
+
+        val normalKeyboardView = constraintLayout {
             // allow MotionEvent to be delivered to keyboard while pressing on padding views.
             // although it should be default for apps targeting Honeycomb (3.0, API 11) and higher,
             // but it's not the case on some devices ... just set it here
@@ -233,22 +258,22 @@ class InputView(
                 centerVertically()
                 centerHorizontally()
             })
-            add(kawaiiBar.view, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
+            add(normalTopBar, lParams(matchParent, dp(KawaiiBarComponent.HEIGHT)) {
                 topOfParent()
                 centerHorizontally()
             })
             add(leftPaddingSpace, lParams {
-                below(kawaiiBar.view)
+                below(normalTopBar)
                 startOfParent()
                 bottomOfParent()
             })
             add(rightPaddingSpace, lParams {
-                below(kawaiiBar.view)
+                below(normalTopBar)
                 endOfParent()
                 bottomOfParent()
             })
             add(windowManager.view, lParams {
-                below(kawaiiBar.view)
+                below(normalTopBar)
                 above(bottomPaddingSpace)
                 /**
                  * set start and end constrain in [updateKeyboardSize]
@@ -262,6 +287,34 @@ class InputView(
         }
 
         updateKeyboardSize()
+
+        compactVoiceBar = CompactVoiceBar(
+            themedContext, theme,
+            onPinyin = { service.finishCompactVoiceInput(returnToPinyin = true) },
+            onKeyboard = { service.expandVoiceInput() },
+            onDelete = {
+                service.postFcitxJob {
+                    sendKey(KeySym(FcitxKeyMapping.FcitxKey_BackSpace), KeyStates.Virtual)
+                }
+            },
+            onMic = { service.finishCompactVoiceInput() }
+        )
+        // Keep this wrapper as keyboardView: onComputeInsets() uses its real top
+        // edge to give the editor the space freed by collapsing the normal keyboard.
+        keyboardView = FrameLayout(themedContext).apply {
+            id = View.generateViewId()
+            addView(normalKeyboardView, FrameLayout.LayoutParams(matchParent, wrapContent))
+            addView(compactVoiceBar, FrameLayout.LayoutParams(matchParent, wrapContent))
+        }
+        compactVoiceJob = service.lifecycleScope.launch {
+            service.compactVoicePhase.collect { phase ->
+                normalKeyboardView.visibility = if (phase.visible) GONE else VISIBLE
+                compactVoiceBar.render(phase)
+                kawaiiBar.view.visibility = if (phase.active && !phase.visible) GONE else VISIBLE
+                recordingToolbar.render(phase)
+                requestLayout()
+            }
+        }
 
         add(preedit.ui.root, lParams(matchParent, wrapContent) {
             above(keyboardView)
@@ -319,9 +372,11 @@ class InputView(
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val bottomInset = getNavBarBottomInset(insets)
         bottomPaddingSpace.updateLayoutParams<LayoutParams> {
-            bottomMargin = getNavBarBottomInset(insets)
+            bottomMargin = bottomInset
         }
+        compactVoiceBar.setPadding(0, 0, 0, bottomInset)
         return insets
     }
 
@@ -373,6 +428,10 @@ class InputView(
         }
     }
 
+    fun finishHandwriting() {
+        if (windowManager.isAttached(handwritingWindow)) windowManager.attachWindow(KeyboardWindow)
+    }
+
     fun updateSelection(start: Int, end: Int) {
         broadcaster.onSelectionUpdate(start, end)
     }
@@ -383,6 +442,9 @@ class InputView(
     }
 
     override fun onDetachedFromWindow() {
+        handwritingWindow.onDetached()
+        compactVoiceJob?.cancel()
+        compactVoiceJob = null
         advancedPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         keyboardPrefs.unregisterOnChangeListener(onKeyboardSizeChangeListener)
         // clear DynamicScope, implies that InputView should not be attached again after detached.

@@ -57,6 +57,10 @@ abstract class BaseKeyboard(
 
     private val spaceSwipeMoveCursor = prefs.keyboard.spaceSwipeMoveCursor
     private val spaceKeys = mutableListOf<KeyView>()
+
+    fun configureSpaceVoiceHold(start: (() -> Long?)?, finish: ((Long, Boolean) -> Unit)?) {
+        spaceKeys.forEach { it.configureVoiceHold(start, finish) }
+    }
     private val spaceSwipeChangeListener = ManagedPreference.OnChangeListener<Boolean> { _, v ->
         spaceKeys.forEach {
             it.swipeEnabled = v
@@ -501,6 +505,7 @@ abstract class BaseKeyboard(
     }
 
     open fun onDetach() {
+        spaceKeys.forEach { it.cancelGestures() }
         releaseAllTouchTargets()
     }
 

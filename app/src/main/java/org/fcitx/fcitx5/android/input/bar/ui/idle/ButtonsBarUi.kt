@@ -16,6 +16,10 @@ import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.view
 
+/**
+ * Sogou-like top shortcut row: toolbox, emoji, keyboard switch, text edit,
+ * and clipboard. Voice and keyboard-dismiss controls sit beside this row.
+ */
 class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
 
     override val root = view(::FlexboxLayout) {
@@ -28,24 +32,23 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
         root.addView(it, FlexboxLayout.LayoutParams(size, size))
     }
 
-    val undoButton = toolButton(R.drawable.ic_baseline_undo_24).apply {
-        contentDescription = ctx.getString(R.string.undo)
+    val moreButton = toolButton(R.drawable.ic_baseline_more_horiz_24).apply {
+        contentDescription = ctx.getString(R.string.status_area)
     }
 
-    val redoButton = toolButton(R.drawable.ic_baseline_redo_24).apply {
-        contentDescription = ctx.getString(R.string.redo)
+    val emojiButton = toolButton(R.drawable.ic_baseline_tag_faces_24).apply {
+        contentDescription = "Emoji"
     }
 
-    val cursorMoveButton = toolButton(R.drawable.ic_cursor_move).apply {
+    val keyboardButton = toolButton(R.drawable.ic_baseline_keyboard_24).apply {
+        contentDescription = ctx.getString(R.string.choose_keyboard_layout)
+    }
+
+    val cursorMoveButton = toolButton(R.drawable.ic_baseline_edit_24).apply {
         contentDescription = ctx.getString(R.string.text_editing)
     }
 
     val clipboardButton = toolButton(R.drawable.ic_clipboard).apply {
         contentDescription = ctx.getString(R.string.clipboard)
     }
-
-    val moreButton = toolButton(R.drawable.ic_baseline_more_horiz_24).apply {
-        contentDescription = ctx.getString(R.string.status_area)
-    }
-
 }

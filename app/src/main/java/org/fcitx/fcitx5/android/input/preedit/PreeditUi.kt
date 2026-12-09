@@ -67,7 +67,10 @@ open class PreeditUi(
         view.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
-    fun update(inputPanel: FcitxEvent.InputPanelEvent.Data) {
+    fun update(
+        inputPanel: FcitxEvent.InputPanelEvent.Data,
+        isT9Layout: Boolean = false,
+    ) {
         val activeBkg = theme.genericActiveBackgroundColor
         val upString: SpannedString
         val upCursor: Int
@@ -85,7 +88,17 @@ open class PreeditUi(
             }
         }
         val downString = inputPanel.auxDown.toSpannedString(activeBkg)
-        val hasUp = upString.isNotEmpty()
+
+        // T9 keeps numeric key codes internally; show the pinyin hint from
+        // auxUp while suppressing those raw digits in the composition row.
+        val hideNumericComposition = shouldHideT9NumericPreedit(
+            isT9Layout = isT9Layout,
+            preedit = inputPanel.preedit.toString(),
+        )
+        val displayUpString = if (hideNumericComposition) inputPanel.auxUp.toSpannedString(activeBkg) else upString
+        val displayUpCursor = if (hideNumericComposition) -1 else upCursor
+
+        val hasUp = displayUpString.isNotEmpty()
         val hasDown = downString.isNotEmpty()
         visible = hasUp || hasDown
         if (!visible) {
@@ -93,13 +106,13 @@ open class PreeditUi(
             updateTextView(downView, "", false)
             return
         }
-        val upStringWithCursor = if (upCursor < 0 || upCursor == upString.length) {
-            upString
+        val upStringWithCursor = if (displayUpCursor < 0 || displayUpCursor == displayUpString.length) {
+            displayUpString
         } else buildSpannedString {
-            if (upCursor > 0) append(upString, 0, upCursor)
+            if (displayUpCursor > 0) append(displayUpString, 0, displayUpCursor)
             append('|')
-            setSpan(cursorSpan, upCursor, upCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
-            append(upString, upCursor, upString.length)
+            setSpan(cursorSpan, displayUpCursor, displayUpCursor + 1, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+            append(displayUpString, displayUpCursor, displayUpString.length)
         }
         updateTextView(upView, upStringWithCursor, hasUp)
         updateTextView(downView, downString, hasDown)

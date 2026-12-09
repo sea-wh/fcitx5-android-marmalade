@@ -90,6 +90,25 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     var soundEffect: InputFeedbacks.SoundEffect = InputFeedbacks.SoundEffect.Standard
 
     private val touchSlop: Float = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+    private val spaceVoiceHold = SpaceVoiceHoldGesture()
+    private val voiceCancelDistance = 48f * resources.displayMetrics.density
+    private var voiceHoldStart: (() -> Long?)? = null
+    private var voiceHoldFinish: ((Long, Boolean) -> Unit)? = null
+
+    fun configureVoiceHold(start: (() -> Long?)?, finish: ((Long, Boolean) -> Unit)?) {
+        if (start == null) cancelVoiceHold()
+        voiceHoldStart = start
+        voiceHoldFinish = finish
+    }
+
+    private fun cancelVoiceHold() {
+        spaceVoiceHold.finish(true) { id, cancelled -> voiceHoldFinish?.invoke(id, cancelled) }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelGestures()
+        super.onDetachedFromWindow()
+    }
 
     init {
         // disable system sound effect and haptic feedback
@@ -137,6 +156,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     }
 
     fun cancelGestures() {
+        cancelVoiceHold()
         isPressed = false
         resetState()
         // reset double tap state on cancel
@@ -157,15 +177,24 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 isPressed = true
                 InputFeedbacks.hapticFeedback(this)
                 InputFeedbacks.soundEffect(soundEffect)
+                cancelVoiceHold()
+                spaceVoiceHold.down(y)
                 dispatchGestureEvent(GestureType.Down, x, y)
                 if (longPressEnabled) {
                     longPressJob?.cancel()
                     longPressJob = lifecycleScope.launch {
-                        delay(longPressDelay.toLong())
+                        val holdStart = voiceHoldStart
+                        delay(if (holdStart != null) 300L else longPressDelay.toLong())
                         if (longPressFeedbackEnabled) {
                             InputFeedbacks.hapticFeedback(this@CustomGestureView, true)
                         }
-                        longPressTriggered = performLongClick()
+                        if (holdStart != null && voiceHoldStart != null) {
+                            // Consume the gesture even if permission/model setup is needed.
+                            longPressTriggered = true
+                            spaceVoiceHold.trigger(holdStart)
+                        } else if (holdStart == null) {
+                            longPressTriggered = performLongClick()
+                        }
                     }
                 }
                 if (repeatEnabled) {
@@ -190,6 +219,11 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_UP -> {
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
+                if (spaceVoiceHold.triggered) {
+                    spaceVoiceHold.finish(spaceVoiceHold.movedUp(y, voiceCancelDistance)) { id, cancelled ->
+                        voiceHoldFinish?.invoke(id, cancelled)
+                    }
+                }
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
                 val shouldPerformClick = !(touchMovedOutside ||
                         longPressTriggered ||
@@ -217,6 +251,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_MOVE -> {
                 if (!isEnabled) return false
                 drawableHotspotChanged(x, y)
+                if (spaceVoiceHold.triggered) {
+                    if (spaceVoiceHold.movedUp(y, voiceCancelDistance)) cancelVoiceHold()
+                    return true
+                }
                 if (!touchMovedOutside && !pointInView(x, y)) {
                     touchMovedOutside = true
                     if (longPressEnabled) {

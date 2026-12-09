@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt.android)
 }
 
 android {
@@ -14,6 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "org.fcitx.fcitx5.android"
+        minSdk = 28
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         @Suppress("UnstableApiUsage")
@@ -22,6 +24,7 @@ android {
                 targets(
                     // jni
                     "native-lib",
+                    "handwriting-jni",
                     // copy fcitx5 built-in addon libraries
                     "copy-fcitx5-modules",
                     // android specific modules
@@ -38,8 +41,21 @@ android {
         resValues = true
     }
 
+    packaging {
+        jniLibs {
+            pickFirsts += "lib/*/libonnxruntime.so"
+        }
+    }
+
     buildTypes {
         release {
+            // A local in-place upgrade of the existing debug installation.
+            // Public releases must use their own stable package and release signing key.
+            if (providers.gradleProperty("localUpgrade").orNull == "true") {
+                applicationIdSuffix = ".debug"
+                signingConfig = signingConfigs.getByName("debug")
+            }
+            isDebuggable = false
             resValue("mipmap", "app_icon", "@mipmap/ic_launcher")
             resValue("mipmap", "app_icon_round", "@mipmap/ic_launcher_round")
             resValue("string", "app_name", "@string/app_name_release")
@@ -83,6 +99,10 @@ dependencies {
     implementation(project(":lib:libime"))
     implementation(project(":lib:fcitx5-chinese-addons"))
     implementation(project(":lib:common"))
+    implementation(project(":marmalade-stt"))
+    implementation(project(":marmalade-textproc"))
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity)

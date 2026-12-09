@@ -1,0 +1,401 @@
+diff --git a/src/libime/pinyin/pinyincontext.cpp b/src/libime/pinyin/pinyincontext.cpp
+index ff6c69e..309345f 100644
+--- a/src/libime/pinyin/pinyincontext.cpp
++++ b/src/libime/pinyin/pinyincontext.cpp
+@@ -928,7 +928,11 @@ PinyinContext::preeditWithCursor(PinyinPreeditMode mode) const {
+                                      pinyin, PinyinFuzzyFlag::None);
+                 }
+                 std::string actualPinyin;
+-                if (!syls.empty() && !syls.front().second.empty()) {
++                if (std::all_of(pinyin.begin(), pinyin.end(), [](char c) {
++                        return c >= '2' && c <= '9';
++                    })) {
++                    actualPinyin.assign(pinyin);
++                } else if (!syls.empty() && !syls.front().second.empty()) {
+                     std::string_view candidatePinyin =
+                         node->as<PinyinLatticeNode>().encodedPinyin();
+                     auto nthPinyin = std::distance(node->path().begin(), iter);
+diff --git a/src/libime/pinyin/pinyindictionary.cpp b/src/libime/pinyin/pinyindictionary.cpp
+index 047ee3c..a8c9bec 100644
+--- a/src/libime/pinyin/pinyindictionary.cpp
++++ b/src/libime/pinyin/pinyindictionary.cpp
+@@ -617,12 +617,23 @@ void PinyinDictionaryPrivate::findMatchesBetween(
+         return;
+     }
+ 
++    const bool allowT9Prefix = &currentNode == &graph.end();
++    const bool isT9Segment =
++        !pinyin.empty() &&
++        std::all_of(pinyin.begin(), pinyin.end(),
++                    [](char c) { return c >= '2' && c <= '9'; });
++    // T9 is already ambiguous by design. Do not let fuzzy matching turn an
++    // exact internal syllable such as "mi" into "min"; keep fuzzy matching
++    // for the final predictive segment and for normal full pinyin.
++    const auto segmentFlags =
++        isT9Segment && !allowT9Prefix ? PinyinFuzzyFlags{} : context.flags_;
+     const auto syls =
+         context.spProfile_
+             ? PinyinEncoder::shuangpinToSyllablesWithFuzzyFlags(
+                   pinyin, *context.spProfile_, context.flags_)
+             : PinyinEncoder::stringToSyllablesWithFuzzyFlags(
+-                  pinyin, context.correctionProfile_.get(), context.flags_);
++                  pinyin, context.correctionProfile_.get(), segmentFlags,
++                  allowT9Prefix);
+     const MatchedPinyinPaths &prevMatchedPaths = matchedPathsMap[&prevNode];
+     MatchedPinyinPaths newPaths;
+     for (const auto &path : prevMatchedPaths) {
+diff --git a/src/libime/pinyin/pinyinencoder.cpp b/src/libime/pinyin/pinyinencoder.cpp
+index 553247c..f53b1b3 100644
+--- a/src/libime/pinyin/pinyinencoder.cpp
++++ b/src/libime/pinyin/pinyinencoder.cpp
+@@ -126,6 +126,145 @@ static const auto finalMap =
+ 
+ static const int maxPinyinLength = 6;
+ 
++
++struct T9SyllableMap {
++    std::unordered_map<std::string,
++                       std::vector<std::pair<PinyinInitial, PinyinFinal>>>
++        prefixes;
++    std::unordered_map<std::string,
++                       std::vector<std::pair<PinyinInitial, PinyinFinal>>>
++        exact;
++    std::unordered_map<std::string, bool> complete;
++};
++
++char t9DigitForLetter(char letter) {
++    switch (letter) {
++    case 'a':
++    case 'b':
++    case 'c':
++        return '2';
++    case 'd':
++    case 'e':
++    case 'f':
++        return '3';
++    case 'g':
++    case 'h':
++    case 'i':
++        return '4';
++    case 'j':
++    case 'k':
++    case 'l':
++        return '5';
++    case 'm':
++    case 'n':
++    case 'o':
++        return '6';
++    case 'p':
++    case 'q':
++    case 'r':
++    case 's':
++        return '7';
++    case 't':
++    case 'u':
++    case 'v':
++        return '8';
++    case 'w':
++    case 'x':
++    case 'y':
++    case 'z':
++        return '9';
++    default:
++        return '\0';
++    }
++}
++
++const T9SyllableMap &getT9SyllableMap() {
++    static const T9SyllableMap map = [] {
++        T9SyllableMap result;
++        auto addSyllable = [&result](PinyinInitial initial,
++                                     PinyinFinal final) {
++            const auto pinyin = PinyinEncoder::initialToString(initial) +
++                                PinyinEncoder::finalToString(final);
++            std::string code;
++            code.reserve(pinyin.size());
++            for (char letter : pinyin) {
++                const auto digit = t9DigitForLetter(letter);
++                if (!digit) {
++                    return;
++                }
++                code.push_back(digit);
++            }
++            if (code.empty()) {
++                return;
++            }
++
++            result.complete.emplace(code, true);
++            const auto syllable = std::make_pair(initial, final);
++            auto &exactMatches = result.exact[code];
++            if (std::find(exactMatches.begin(), exactMatches.end(), syllable) ==
++                exactMatches.end()) {
++                exactMatches.push_back(syllable);
++            }
++            for (size_t length = 1; length <= code.size(); ++length) {
++                auto &matches = result.prefixes[code.substr(0, length)];
++                if (std::find(matches.begin(), matches.end(), syllable) ==
++                    matches.end()) {
++                    matches.push_back(syllable);
++                }
++            }
++        };
++
++        for (char initial = PinyinEncoder::firstInitial;
++             initial <= PinyinEncoder::lastInitial; ++initial) {
++            for (char final = PinyinEncoder::firstFinal;
++                 final <= PinyinEncoder::lastFinal; ++final) {
++                const auto pinyinInitial = static_cast<PinyinInitial>(initial);
++                const auto pinyinFinal = static_cast<PinyinFinal>(final);
++                if (pinyinFinal != PinyinFinal::Zero &&
++                    PinyinEncoder::isValidInitialFinal(pinyinInitial,
++                                                       pinyinFinal)) {
++                    addSyllable(pinyinInitial, pinyinFinal);
++                }
++            }
++        }
++
++        // Keep standalone m/n/r available for the final predictive segment,
++        // but never treat them as complete internal syllable boundaries.
++        auto addInitialPrefix = [&result](PinyinInitial initial) {
++            const auto pinyin = PinyinEncoder::initialToString(initial);
++            std::string code;
++            code.reserve(pinyin.size());
++            for (char letter : pinyin) {
++                const auto digit = t9DigitForLetter(letter);
++                if (!digit) {
++                    return;
++                }
++                code.push_back(digit);
++            }
++            if (code.empty()) {
++                return;
++            }
++            const auto syllable = std::make_pair(initial, PinyinFinal::Invalid);
++            auto &matches = result.prefixes[code];
++            if (std::find(matches.begin(), matches.end(), syllable) ==
++                matches.end()) {
++                matches.push_back(syllable);
++            }
++        };
++        addInitialPrefix(PinyinInitial::M);
++        addInitialPrefix(PinyinInitial::N);
++        addInitialPrefix(PinyinInitial::R);
++        return result;
++    }();
++    return map;
++}
++
++bool isT9Input(std::string_view input) {
++    return !input.empty() &&
++           std::all_of(input.begin(), input.end(),
++                       [](char c) { return c >= '2' && c <= '9'; });
++}
++
+ struct LongestMatchResult {
+     bool valid;
+     std::string_view match;
+@@ -199,6 +338,51 @@ PinyinEncoder::parseUserPinyin(std::string userPinyin,
+                                PinyinFuzzyFlags flags) {
+     SegmentGraph result{std::move(userPinyin)};
+     auto pinyin = result.data();
++
++    if (isT9Input(pinyin)) {
++        const auto &t9 = getT9SyllableMap();
++        std::priority_queue<size_t, std::vector<size_t>, std::greater<>> pending;
++        pending.push(0);
++        while (!pending.empty()) {
++            size_t top;
++            do {
++                top = pending.top();
++                pending.pop();
++            } while (!pending.empty() && pending.top() == top);
++
++            if (top >= pinyin.size()) {
++                continue;
++            }
++
++            bool added = false;
++            const auto maxLength =
++                std::min(static_cast<size_t>(maxPinyinLength),
++                         pinyin.size() - top);
++            for (size_t length = 1; length <= maxLength; ++length) {
++                const std::string code(pinyin.substr(top, length));
++                if (!t9.prefixes.contains(code)) {
++                    continue;
++                }
++
++                const auto next = top + length;
++                // Inside a composition, only split at a complete syllable.
++                // The final segment also accepts an incomplete T9 prefix so
++                // candidates can appear while the user is still typing.
++                if (!t9.complete.contains(code) && next != pinyin.size()) {
++                    continue;
++                }
++                result.addNext(top, next);
++                pending.push(next);
++                added = true;
++            }
++
++            if (!added) {
++                result.addNext(top, top + 1);
++                pending.push(top + 1);
++            }
++        }
++        return result;
++    }
+     const auto end = pinyin.end();
+ 
+     if (!profile) {
+@@ -754,8 +938,27 @@ void getFuzzy(FuzzyPinyinSyllables<FuzzyValue> &syls, PinyinSyllable syl,
+ template <typename FuzzyValue, typename Adjuster>
+ FuzzyPinyinSyllables<FuzzyValue>
+ stringToSyllablesImpl(std::string_view pinyinView, const PinyinMap &map,
+-                      PinyinFuzzyFlags flags, const Adjuster &adjuster) {
++                      PinyinFuzzyFlags flags, bool allowT9Prefix,
++                      const Adjuster &adjuster) {
+     FuzzyPinyinSyllables<FuzzyValue> result;
++
++    if (isT9Input(pinyinView)) {
++        const auto &t9 = getT9SyllableMap();
++        const auto &matches = allowT9Prefix ? t9.prefixes : t9.exact;
++        const auto iter = matches.find(std::string(pinyinView));
++        if (iter != matches.end()) {
++            for (const auto &[initial, final] : iter->second) {
++                // A numeric code already represents every letter on its keys.
++                // Expanding fuzzy initials/finals can introduce syllables that
++                // require different digits; keep the legal prefix matches.
++                getFuzzy(result, {initial, final}, PinyinFuzzyFlags{},
++                         /*isSp=*/false, adjuster);
++            }
++            if (!result.empty()) {
++                return result;
++            }
++        }
++    }
+     std::string pinyin(pinyinView);
+     // we only want {M,N,R}/Invalid instead of {M,N,R}/Zero, so we could get
+     // match for everything.
+@@ -828,17 +1031,25 @@ PinyinEncoder::stringToSyllables(std::string_view pinyinView,
+         return flags != PinyinFuzzyFlag::None;
+     };
+     return stringToSyllablesImpl<bool>(pinyinView, getPinyinMapV2(), flags,
+-                                       adjuster);
++                                       /*allowT9Prefix=*/true, adjuster);
+ }
+ 
+ MatchedPinyinSyllablesWithFuzzyFlags
+ PinyinEncoder::stringToSyllablesWithFuzzyFlags(
+     std::string_view pinyinView, const PinyinCorrectionProfile *profile,
+     PinyinFuzzyFlags flags) {
++    return stringToSyllablesWithFuzzyFlags(pinyinView, profile, flags,
++                                           /*allowT9Prefix=*/true);
++}
++
++MatchedPinyinSyllablesWithFuzzyFlags
++PinyinEncoder::stringToSyllablesWithFuzzyFlags(
++    std::string_view pinyinView, const PinyinCorrectionProfile *profile,
++    PinyinFuzzyFlags flags, bool allowT9Prefix) {
+     auto identity = [](const PinyinFuzzyFlags &flags) { return flags; };
+     return stringToSyllablesImpl<PinyinFuzzyFlags>(
+         pinyinView, profile ? profile->pinyinMap() : getPinyinMapV2(), flags,
+-        identity);
++        allowT9Prefix, identity);
+ }
+ 
+ namespace {
+diff --git a/src/libime/pinyin/pinyinencoder.h b/src/libime/pinyin/pinyinencoder.h
+index b5caa2c..01f6a38 100644
+--- a/src/libime/pinyin/pinyinencoder.h
++++ b/src/libime/pinyin/pinyinencoder.h
+@@ -328,6 +328,11 @@ public:
+     stringToSyllablesWithFuzzyFlags(std::string_view pinyin,
+                                     const PinyinCorrectionProfile *profile,
+                                     PinyinFuzzyFlags flags);
++    static MatchedPinyinSyllablesWithFuzzyFlags
++    stringToSyllablesWithFuzzyFlags(std::string_view pinyin,
++                                    const PinyinCorrectionProfile *profile,
++                                    PinyinFuzzyFlags flags,
++                                    bool allowT9Prefix);
+ 
+     static MatchedPinyinSyllables
+     shuangpinToSyllables(std::string_view pinyin, const ShuangpinProfile &sp,
+diff --git a/test/testpinyinencoder.cpp b/test/testpinyinencoder.cpp
+index d720f2b..61925d4 100644
+--- a/test/testpinyinencoder.cpp
++++ b/test/testpinyinencoder.cpp
+@@ -210,6 +210,75 @@ int main() {
+         }
+     }
+ 
++    {
++        auto hasSyllable = [](const auto &matches, PinyinInitial initial,
++                              PinyinFinal final) {
++            for (const auto &entry : matches) {
++                if (entry.first != initial) {
++                    continue;
++                }
++                for (const auto &candidate : entry.second) {
++                    if (candidate.first == final) {
++                        return true;
++                    }
++                }
++            }
++            return false;
++        };
++
++        // 94264 is ambiguous between "xiang" and "zhang".
++        const auto fullT9 =
++            PinyinEncoder::stringToSyllables("94264", PinyinFuzzyFlag::None);
++        FCITX_ASSERT(hasSyllable(fullT9, PinyinInitial::X,
++                                 PinyinFinal::IANG));
++        FCITX_ASSERT(hasSyllable(fullT9, PinyinInitial::ZH,
++                                 PinyinFinal::ANG));
++
++        // Prefixes remain predictive while the user is entering a syllable.
++        const auto prefixT9 =
++            PinyinEncoder::stringToSyllables("94", PinyinFuzzyFlag::None);
++        FCITX_ASSERT(hasSyllable(prefixT9, PinyinInitial::X, PinyinFinal::I));
++        FCITX_ASSERT(hasSyllable(prefixT9, PinyinInitial::ZH, PinyinFinal::I));
++
++        // Internal syllables must match the complete digit code. The final
++        // segment may still use prefix matching for live suggestions.
++        const auto exactT9 = PinyinEncoder::stringToSyllablesWithFuzzyFlags(
++            "64", nullptr, PinyinFuzzyFlag::None, /*allowT9Prefix=*/false);
++        FCITX_ASSERT(hasSyllable(exactT9, PinyinInitial::N, PinyinFinal::I));
++        FCITX_ASSERT(!hasSyllable(exactT9, PinyinInitial::M, PinyinFinal::IN));
++        const auto partialT9 = PinyinEncoder::stringToSyllablesWithFuzzyFlags(
++            "64", nullptr, PinyinFuzzyFlag::None, /*allowT9Prefix=*/true);
++        FCITX_ASSERT(hasSyllable(partialT9, PinyinInitial::M, PinyinFinal::IN));
++        const auto exactInitialT9 =
++            PinyinEncoder::stringToSyllablesWithFuzzyFlags(
++                "6", nullptr, PinyinFuzzyFlag::None, /*allowT9Prefix=*/false);
++        FCITX_ASSERT(!hasSyllable(exactInitialT9, PinyinInitial::M,
++                                  PinyinFinal::Invalid));
++        FCITX_ASSERT(!hasSyllable(exactInitialT9, PinyinInitial::M,
++                                  PinyinFinal::Zero));
++        const auto partialInitialT9 =
++            PinyinEncoder::stringToSyllablesWithFuzzyFlags(
++                "6", nullptr, PinyinFuzzyFlag::None, /*allowT9Prefix=*/true);
++        FCITX_ASSERT(hasSyllable(partialInitialT9, PinyinInitial::M,
++                                 PinyinFinal::Invalid));
++
++        // The numeric keyboard must not substitute L (5) for N (6).
++        const auto strictT9 = PinyinEncoder::stringToSyllables(
++            "64", PinyinFuzzyFlag::L_N);
++        FCITX_ASSERT(hasSyllable(strictT9, PinyinInitial::N, PinyinFinal::I));
++        FCITX_ASSERT(!hasSyllable(strictT9, PinyinInitial::L, PinyinFinal::I));
++        // Ordinary letter keyboards retain their configured fuzzy matching.
++        const auto fuzzyLetters = PinyinEncoder::stringToSyllables(
++            "ni", PinyinFuzzyFlag::L_N);
++        FCITX_ASSERT(hasSyllable(fuzzyLetters, PinyinInitial::L, PinyinFinal::I));
++
++        // Continuous input can be segmented into multiple syllables: ni + hao.
++        dfs(PinyinEncoder::parseUserPinyin("64426", PinyinFuzzyFlag::None),
++            {"64", "426"});
++        dfs(PinyinEncoder::parseUserPinyin("94264", PinyinFuzzyFlag::None),
++            {"94264"});
++    }
++
+     bool hasException = false;
+     try {
+         PinyinEncoder::encodeFullPinyin("lue");

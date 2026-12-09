@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="choose_keyboard_layout">选择键盘布局</string>
+    <string name="layout_pinyin_nine">拼音九键</string>
+    <string name="layout_pinyin_full">拼音26键</string>
+    <string name="layout_english_full">英文26键</string>
+    <string name="layout_number_nine">数字九键</string>
+    <string name="layout_engine_unavailable">对应输入引擎不可用</string>
+    <string name="layout_handwriting">中文手写</string>
+    <string name="handwriting_hint">写一个汉字，然后点击候选字</string>
+    <string name="handwriting_recognizing">正在识别…</string>
+    <string name="handwriting_no_candidates">没有候选，请重试</string>
+    <string name="handwriting_error">手写识别暂不可用</string>
+    <string name="handwriting_undo">撤笔</string>
+    <string name="handwriting_clear">清空</string>
+    <string name="handwriting_space">空格</string>
+    <string name="handwriting_delete">删除</string>
+    <string name="handwriting_return">键盘</string>
+</resources>

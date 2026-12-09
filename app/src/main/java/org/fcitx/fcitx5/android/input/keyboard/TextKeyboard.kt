@@ -19,6 +19,21 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.input.popup.PopupAction
 import splitties.views.imageResource
 
+private class LanguageTextKey : KeyDef(
+    KeyDef.Appearance.Text(
+        displayText = "中/英",
+        textSize = 15f,
+        textStyle = android.graphics.Typeface.BOLD,
+        percentWidth = 0.18f,
+        variant = KeyDef.Appearance.Variant.Alternative,
+        viewId = R.id.button_lang
+    ),
+    setOf(
+        Behavior.Press(KeyAction.LangSwitchAction),
+        Behavior.LongPress(KeyAction.ShowInputMethodPickerAction)
+    )
+)
+
 @SuppressLint("ViewConstructor")
 class TextKeyboard(
     context: Context,
@@ -68,9 +83,9 @@ class TextKeyboard(
             listOf(
                 LayoutSwitchKey("?123", ""),
                 CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
-                LanguageKey(),
                 SpaceKey(),
                 SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
+                LanguageTextKey(),
                 ReturnKey()
             )
         )
@@ -79,7 +94,7 @@ class TextKeyboard(
     val caps: ImageKeyView by lazy { findViewById(R.id.button_caps) }
     val backspace: ImageKeyView by lazy { findViewById(R.id.button_backspace) }
     val quickphrase: ImageKeyView by lazy { findViewById(R.id.button_quickphrase) }
-    val lang: ImageKeyView by lazy { findViewById(R.id.button_lang) }
+    val lang: View by lazy { findViewById(R.id.button_lang) }
     val space: TextKeyView by lazy { findViewById(R.id.button_space) }
     val `return`: ImageKeyView by lazy { findViewById(R.id.button_return) }
 

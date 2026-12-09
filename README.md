@@ -1,4 +1,58 @@
-# fcitx5-android
+# Fcitx5 Android + Marmalade STT
+
+一个面向 Android 的第三方开源输入法整合项目：基于 Fcitx5 Android 与 LibIME，加入中文九键、离线手写和 Marmalade 本地语音识别。非 Fcitx、Marmalade 或搜狗官方发行版。
+
+## 主要功能
+
+- 中文九键/26键、英文26键、独立数字九键，支持快捷切换并记忆中文布局。
+- 九键字母居中、数字右上角，左侧可滑动切换标点，紧凑键帽间距。
+- 本地拼音解码、候选词、个人词库与词频学习。
+- 离线单字手写识别（Zinnia + Tegaki）。
+- 点击麦克风、长按空格语音输入、上滑取消；支持录音期间最小化和恢复语音栏。
+- 复用 Marmalade 离线模型与管理功能，支持 Qwen3-ASR 等模型；首次使用需下载相应模型。
+
+## 当前状态
+
+已在开发环境完成 Debug 与非调试 Release 构建，最近一轮应用单元测试 28/28 通过。非调试本地升级包已安装到 Android 真机。九键动态拼音筛选、候选排序增强、长句纠错、个性化学习专项测试仍是后续工作，不宣称已达到商业输入法的准确率。公开发行签名、新环境构建及完整回归尚待验收。
+
+## 项目结构
+
+| 目录 | 内容 |
+|---|---|
+| `app/` | Android 输入法、键盘、候选词、手写、语音集成及测试 |
+| `lib/`、`plugin/` | Fcitx5、LibIME 和其他输入引擎及其 Git 子模块 |
+| `marmalade-stt/`、`marmalade-ui/` | 本地语音识别、模型管理及界面 |
+| `marmalade/` | 文本处理、第三方源码及授权说明 |
+| `patches/`、`scripts/` | 原生九键补丁、依赖准备与发布前检查 |
+| `docs/` | 构建、集成、变更记录及发布说明 |
+
+## 从源码构建
+
+需要 JDK 17、Android SDK API 37（targetSdk 36）、Build Tools 36.1.0、NDK 28.0.13004108、CMake 3.31.6、Git、Python 3、ECM、GNU gettext 和 patch。最低 Android 版本为 API 28（Android 9）。
+
+在项目根目录运行：
+
+```sh
+git submodule update --init --recursive
+python scripts/apply-native-patches.py
+python scripts/prepare-handwriting.py
+./gradlew :app:testDebugUnitTest :app:assembleDebug -PbuildABI=arm64-v8a
+```
+
+Windows 使用 `gradlew.bat`，x86_64 模拟器改为 `-PbuildABI=x86_64`。九键 C++ 补丁必须应用后再构建。APK 位于 `app/build/outputs/apk/debug/`。完整说明见 [构建与发布](docs/RELEASE-PREPARATION.md)、[变更记录](docs/CHANGELOG.md)及[手写模块](docs/HANDWRITING.md)。
+
+## 来源与许可
+
+- Fcitx5 Android：[上游仓库](https://github.com/fcitx5-android/fcitx5-android)，[LGPL-2.1 原许可证](LICENSE)。
+- Marmalade STT：[上游仓库](https://github.com/maxwhipw/marmalade-stt-android)，[MIT 原许可证](marmalade/LICENSE)，[上游 NOTICE](marmalade/NOTICE.upstream.md)。
+- Marmalade UI 的 MIT 许可及字体授权保留在对应模块与第三方目录；各原生依赖继续适用各自的许可。
+- 手写识别引擎与模型：[手写模块来源、构建与许可证](docs/HANDWRITING.md)。
+- 不能用单一 MIT 或 LGPL 声明替代所有第三方许可证。
+
+## 上游 README（历史参考）
+
+下面保留 Fcitx5 Android 原始说明。其中的下载链接、版本、签名和服务均指上游，不代表本整合版已经发布。
+
 
 [Fcitx5](https://github.com/fcitx/fcitx5) input method framework and engines ported to Android.
 

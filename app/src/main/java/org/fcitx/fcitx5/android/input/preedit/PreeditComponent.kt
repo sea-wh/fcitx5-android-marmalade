@@ -25,6 +25,9 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
     private val context by manager.context()
     private val theme by manager.theme()
 
+    private var isT9Layout = false
+    private var lastInputPanel: FcitxEvent.InputPanelEvent.Data? = null
+
     val ui by lazy {
         val keyBorder = ThemeManager.prefs.keyBorder.getValue()
         val bkgColor =
@@ -39,8 +42,20 @@ class PreeditComponent : UniqueComponent<PreeditComponent>(), Dependent, InputBr
         }
     }
 
+    /** Hide the numeric composition only while the dedicated T9 layout is active. */
+    fun setT9Layout(active: Boolean) {
+        if (isT9Layout == active) return
+        isT9Layout = active
+        lastInputPanel?.let(::render)
+    }
+
     override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
-        ui.update(data)
+        lastInputPanel = data
+        render(data)
+    }
+
+    private fun render(data: FcitxEvent.InputPanelEvent.Data) {
+        ui.update(data, isT9Layout = isT9Layout)
         ui.root.visibility = if (ui.visible) View.VISIBLE else View.INVISIBLE
     }
 }

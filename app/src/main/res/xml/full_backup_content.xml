@@ -5,6 +5,9 @@
         path="usr" />
     <exclude
         domain="file"
+        path="models" />
+    <exclude
+        domain="file"
         path="descriptor.json" />
     <exclude
         domain="file"
