@@ -219,13 +219,14 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_UP -> {
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
-                if (spaceVoiceHold.triggered) {
+                val voiceGestureConsumed = spaceVoiceHold.triggered
+                if (voiceGestureConsumed) {
                     spaceVoiceHold.finish(spaceVoiceHold.movedUp(y, voiceCancelDistance)) { id, cancelled ->
                         voiceHoldFinish?.invoke(id, cancelled)
                     }
                 }
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
-                val shouldPerformClick = !(touchMovedOutside ||
+                val shouldPerformClick = !(voiceGestureConsumed || touchMovedOutside ||
                         longPressTriggered ||
                         repeatStarted ||
                         swipeRepeatTriggered ||

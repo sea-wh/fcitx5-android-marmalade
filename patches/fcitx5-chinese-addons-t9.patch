@@ -1,114 +1,236 @@
 diff --git a/im/pinyin/pinyin.cpp b/im/pinyin/pinyin.cpp
-index 7047c16..1cc35f5 100644
+index 7047c16..4afb43e 100644
 --- a/im/pinyin/pinyin.cpp
 +++ b/im/pinyin/pinyin.cpp
-@@ -850,6 +850,102 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+@@ -424,6 +424,7 @@ std::pair<Text, Text> PinyinEngine::preedit(InputContext *inputContext) const {
+     // Use const ref to avoid accidentally change anything.
+     const auto &context = state->context_;
+     auto preeditWithCursor = context.preeditWithCursor();
++    std::replace(preeditWithCursor.first.begin(), preeditWithCursor.first.end(), '|', '\'');
+     // client preedit can be empty/pinyin/preview depends on config
+     Text clientPreedit;
+     Text preedit;
+@@ -468,9 +469,9 @@ PinyinEngine::preeditCommitString(InputContext *inputContext) const {
+     const auto &userInput = context.userInput();
+     const auto selectedLength = context.selectedLength();
+ 
+-    return context.selectedSentence() +
+-           userInput.substr(selectedLength,
+-                            userInput.length() - selectedLength);
++    auto raw = userInput.substr(selectedLength);
++    std::replace(raw.begin(), raw.end(), '|', '\'');
++    return context.selectedSentence() + raw;
+ }
+ 
+ void PinyinEngine::updatePreedit(InputContext *inputContext) const {
+@@ -525,6 +526,103 @@ void PinyinEngine::updatePuncCandidate(
+     inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
+ }
+ 
++
++// T9 locks are atomic ASCII syllables followed by '|'; only the suffix
++// remains ambiguous numeric input. Keep the existing native language model.
++static std::string t9Digits(std::string_view spelling) {
++    constexpr std::string_view keys = "22233344455566677778889999";
++    std::string result;
++    for (char c : spelling) {
++        if (c >= 'a' && c <= 'z') result += keys[c - 'a'];
++        else if (c >= '2' && c <= '9') result += c;
++    }
++    return result;
++}
++
++static bool isT9Composition(std::string_view raw) {
++    if (raw.empty()) return false;
++    while (true) {
++        const auto sep = raw.find('|');
++        if (sep == std::string_view::npos) break;
++        const auto syllable = raw.substr(0, sep);
++        if (syllable.empty() || !std::all_of(syllable.begin(), syllable.end(),
++                [](char c) { return c >= 'a' && c <= 'z'; })) return false;
++        raw.remove_prefix(sep + 1);
++    }
++    return std::all_of(raw.begin(), raw.end(),
++                       [](char c) { return c >= '2' && c <= '9'; });
++}
++
++static std::string_view t9Remaining(std::string_view raw) {
++    const auto sep = raw.rfind('|');
++    return sep == std::string_view::npos ? raw : raw.substr(sep + 1);
++}
++
++static const std::vector<std::string> &t9LockSyllables() {
++    static const auto syllables = [] {
++        std::vector<std::string> result;
++        for (char i = libime::PinyinEncoder::firstInitial;
++             i <= libime::PinyinEncoder::lastInitial; ++i) {
++            for (char f = libime::PinyinEncoder::firstFinal;
++                 f <= libime::PinyinEncoder::lastFinal; ++f) {
++                const auto initial = static_cast<libime::PinyinInitial>(i);
++                const auto final = static_cast<libime::PinyinFinal>(f);
++                if (final == libime::PinyinFinal::Zero ||
++                    !libime::PinyinEncoder::isValidInitialFinal(initial, final)) continue;
++                auto py = libime::PinyinEncoder::initialToString(initial) +
++                          libime::PinyinEncoder::finalToString(final);
++                if (!py.empty() && py.size() == t9Digits(py).size())
++                    result.push_back(std::move(py));
++            }
++        }
++        std::sort(result.begin(), result.end());
++        result.erase(std::unique(result.begin(), result.end()), result.end());
++        return result;
++    }();
++    return syllables;
++}
++
++static constexpr uint32_t t9LockKeyBase = 0x0100e000;
++static constexpr uint32_t t9UndoId = 1023;
++
++static std::string t9LockMetadata(std::string_view raw, const std::string &preferred) {
++    std::string result = "T9LOCK1;";
++    const auto remaining = t9Remaining(raw);
++    const auto &syllables = t9LockSyllables();
++    std::vector<size_t> choices;
++    for (size_t i = 0; i < syllables.size() && i < t9UndoId; ++i) {
++        if (remaining.starts_with(t9Digits(syllables[i]))) choices.push_back(i);
++    }
++    std::sort(choices.begin(), choices.end(), [&](size_t a, size_t b) {
++        const bool ap = syllables[a] == preferred, bp = syllables[b] == preferred;
++        if (ap != bp) return ap;
++        if (syllables[a].size() != syllables[b].size())
++            return syllables[a].size() > syllables[b].size();
++        return a < b;
++    });
++    for (auto i : choices) result += std::to_string(i) + "=" + syllables[i] + ";";
++    if (raw.find('|') != std::string_view::npos)
++        result += std::to_string(t9UndoId) + "=undo;";
++    return result;
++}
++
++static bool t9UndoLock(std::string &raw) {
++    const auto last = raw.rfind('|');
++    if (last == std::string::npos) return false;
++    const auto prev = last == 0 ? std::string::npos : raw.rfind('|', last - 1);
++    const auto start = prev == std::string::npos ? 0 : prev + 1;
++    raw.replace(start, last - start + 1,
++                t9Digits(std::string_view(raw).substr(start, last - start)));
++    return true;
++}
++
++static void t9ReplaceUnselected(libime::PinyinContext &context, const std::string &raw) {
++    const auto selected = context.selectedLength();
++    context.erase(selected, context.size());
++    context.setCursor(context.size());
++    if (!raw.empty()) context.type(raw);
++}
++
+ void PinyinEngine::updateUI(InputContext *inputContext) {
+     auto *state = inputContext->propertyFor(&factory_);
+     inputContext->inputPanel().reset();
+@@ -552,6 +650,27 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+         auto &inputPanel = inputContext->inputPanel();
+         // Update candidate
+         const auto &pinyinCandidates = context.candidatesToCursor();
++        const auto rawT9 = context.userInput().substr(context.selectedLength());
++        const bool t9Active = isT9Composition(rawT9);
++        if (t9Active) {
++            std::string preferred;
++            if (!pinyinCandidates.empty()) {
++                preferred = context.candidateFullPinyin(pinyinCandidates.front());
++                const auto lockedCount = std::count(rawT9.begin(), rawT9.end(), '|');
++                for (size_t i = 0; i < static_cast<size_t>(lockedCount); ++i) {
++                    const auto pos = preferred.find('\'');
++                    if (pos == std::string::npos) { preferred.clear(); break; }
++                    preferred.erase(0, pos + 1);
++                }
++                preferred.resize(std::min(preferred.size(), preferred.find('\'')));
++            }
++            inputPanel.setAuxDown(Text(t9LockMetadata(rawT9, preferred)));
++            if (rawT9.find('|') != std::string::npos) {
++                auto fallback = rawT9;
++                std::replace(fallback.begin(), fallback.end(), '|', ' ');
++                inputPanel.setAuxUp(Text(context.selectedSentence() + fallback));
++            }
++        }
+         if (pinyinCandidates.empty()) {
+             break;
+         }
+@@ -850,7 +969,24 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
              std::make_unique<PinyinTabbedCandidateList>(this, inputContext,
                                                          candidateList.get()));
          inputPanel.setCandidateList(std::move(candidateList));
+-    } while (0);
 +
-+        // Follow the highest-ranked candidate whose spelling matches the
-+        // typed T9 digits. Incomplete final syllables should show only the
-+        // typed prefix, not disappear or suggest letters on other keys.
-+        const auto &rawInput = context.userInput();
-+        const bool isT9Composition =
-+            !rawInput.empty() &&
-+            std::all_of(rawInput.begin(), rawInput.end(), [](char c) {
-+                return c >= '2' && c <= '9';
-+            });
-+        if (isT9Composition) {
-+            const auto t9CodeForPinyin = [](std::string_view pinyin) {
-+                std::string code;
-+                code.reserve(pinyin.size());
-+                for (const char letter : pinyin) {
-+                    switch (letter) {
-+                    case 'a':
-+                    case 'b':
-+                    case 'c':
-+                        code.push_back('2');
-+                        break;
-+                    case 'd':
-+                    case 'e':
-+                    case 'f':
-+                        code.push_back('3');
-+                        break;
-+                    case 'g':
-+                    case 'h':
-+                    case 'i':
-+                        code.push_back('4');
-+                        break;
-+                    case 'j':
-+                    case 'k':
-+                    case 'l':
-+                        code.push_back('5');
-+                        break;
-+                    case 'm':
-+                    case 'n':
-+                    case 'o':
-+                        code.push_back('6');
-+                        break;
-+                    case 'p':
-+                    case 'q':
-+                    case 'r':
-+                    case 's':
-+                        code.push_back('7');
-+                        break;
-+                    case 't':
-+                    case 'u':
-+                    case 'v':
-+                        code.push_back('8');
-+                        break;
-+                    case 'w':
-+                    case 'x':
-+                    case 'y':
-+                    case 'z':
-+                        code.push_back('9');
-+                        break;
-+                    default:
-+                        // Ignore pinyin syllable separators and formatting.
-+                        break;
-+                    }
-+                }
-+                return code;
-+            };
-+
-+            std::string displayPinyin;
++        // Keep the best native candidate's spelling visible after locking.
++        if (t9Active) {
++            const auto code = t9Digits(rawT9);
 +            for (const auto &candidate : pinyinCandidates) {
-+                auto candidatePinyin = context.candidateFullPinyin(candidate);
-+                const auto code = t9CodeForPinyin(candidatePinyin);
-+                if (!code.starts_with(rawInput)) {
-+                    continue;
++                auto spelling = context.candidateFullPinyin(candidate);
++                if (!t9Digits(spelling).starts_with(code)) continue;
++                size_t letters = 0, end = 0;
++                for (; end < spelling.size(); ++end) {
++                    if (spelling[end] >= 'a' && spelling[end] <= 'z' &&
++                        ++letters == code.size()) { ++end; break; }
 +                }
-+                if (code.size() > rawInput.size()) {
-+                    size_t letters = 0;
-+                    size_t end = 0;
-+                    for (; end < candidatePinyin.size(); ++end) {
-+                        const char c = candidatePinyin[end];
-+                        if (c >= 'a' && c <= 'z' &&
-+                            ++letters == rawInput.size()) {
-+                            ++end;
-+                            break;
-+                        }
-+                    }
-+                    candidatePinyin.resize(end);
-+                }
-+                displayPinyin = std::move(candidatePinyin);
++                spelling.resize(end);
++                std::replace(spelling.begin(), spelling.end(), '\'', ' ');
++                inputPanel.setAuxUp(Text(context.selectedSentence() + spelling));
 +                break;
 +            }
-+            if (!displayPinyin.empty()) {
-+                std::replace(displayPinyin.begin(), displayPinyin.end(), '\'', ' ');
-+                inputPanel.setAuxUp(Text(std::move(displayPinyin)));
-+            } else {
-+                inputPanel.setAuxUp(Text());
-+            }
-+        }
-     } while (0);
++        }    } while (0);
      inputContext->updatePreedit();
      inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
-@@ -2087,6 +2183,56 @@ void PinyinEngine::keyEvent(const InputMethodEntry &entry, KeyEvent &event) {
+ }
+@@ -2087,6 +2223,101 @@ void PinyinEngine::keyEvent(const InputMethodEntry &entry, KeyEvent &event) {
              return utf8::UCS4ToUTF8(keyChr.get());
          }).share();
  
++    // Private-use virtual keysyms select a validated T9 syllable or undo it.
++    const auto sym = static_cast<uint32_t>(event.key().sym());
++    if (event.isVirtual() && sym >= t9LockKeyBase &&
++        sym <= t9LockKeyBase + t9UndoId &&
++        event.key().check(event.key().sym(), KeyState::Alt)) {
++        event.filterAndAccept();
++        if (event.isRelease() || state->mode_ != PinyinMode::Normal) return;
++        auto &context = state->context_;
++        auto raw = context.userInput().substr(context.selectedLength());
++        if (!isT9Composition(raw)) return;
++        const auto id = sym - t9LockKeyBase;
++        bool changed = false;
++        if (id == t9UndoId) {
++            changed = t9UndoLock(raw);
++        } else if (id < t9LockSyllables().size()) {
++            const auto &syllable = t9LockSyllables()[id];
++            const auto remaining = t9Remaining(raw);
++            const auto digits = t9Digits(syllable);
++            if (remaining.starts_with(digits)) {
++                raw.replace(raw.size() - remaining.size(), digits.size(), syllable + "|");
++                changed = true;
++            }
++        }
++        if (changed) {
++            t9ReplaceUnselected(context, raw);
++            updateUI(inputContext);
++        }
++        return;
++    }
++
++    // Never leave a partially deleted internal lock token behind.
++    if (event.isVirtual() && !event.isRelease() &&
++        state->mode_ == PinyinMode::Normal &&
++        event.key().check(FcitxKey_BackSpace)) {
++        auto &context = state->context_;
++        auto raw = context.userInput().substr(context.selectedLength());
++        if (isT9Composition(raw) && raw.find('|') != std::string::npos) {
++            if (t9Remaining(raw).empty()) t9UndoLock(raw);
++            else raw.pop_back();
++            event.filterAndAccept();
++            t9ReplaceUnselected(context, raw);
++            updateUI(inputContext);
++            return;
++        }
++    }
++
 +    // The T9 keyboard sends virtual Alt+2..9 events. Handle them before
 +    // candidate-number shortcuts so the same Fcitx pinyin decoder can process
 +    // the numeric sequence instead of inserting literal digits.
@@ -131,12 +253,12 @@ index 7047c16..1cc35f5 100644
 +        if (state->predictWords_) {
 +            resetPredict(inputContext);
 +        }
-+        const auto currentInput = state->context_.userInput();
-+        if (!currentInput.empty() &&
-+            currentInput.find_first_not_of("23456789") != std::string::npos) {
++        const auto currentInput = state->context_.userInput().substr(state->context_.selectedLength());
++        if (!currentInput.empty() && !isT9Composition(currentInput)) {
 +            state->context_.clear();
 +        }
 +        event.filterAndAccept();
++        state->context_.setCursor(state->context_.size());
 +        state->context_.type(t9Digit);
 +        updateUI(inputContext);
 +        return;
@@ -146,9 +268,8 @@ index 7047c16..1cc35f5 100644
 +    // open, start a fresh pinyin composition rather than mixing digits/letters.
 +    if (!event.isRelease() && !event.key().hasModifier() &&
 +        !state->context_.empty()) {
-+        const auto currentInput = state->context_.userInput();
-+        if (!currentInput.empty() &&
-+            currentInput.find_first_not_of("23456789") == std::string::npos) {
++        const auto currentInput = state->context_.userInput().substr(state->context_.selectedLength());
++        if (isT9Composition(currentInput)) {
 +            const auto input = keyStr.get();
 +            if (input.size() == 1 &&
 +                ((input[0] >= 'a' && input[0] <= 'z') ||

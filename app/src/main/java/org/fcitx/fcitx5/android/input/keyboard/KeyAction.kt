@@ -39,6 +39,8 @@ sealed class KeyAction {
 
     data class PickerSwitchAction(val key: PickerWindow.Key? = null) : KeyAction()
 
+    data object T9SpaceAction : KeyAction()
+
     data object SpaceLongPressAction : KeyAction()
 
     data object ResetCompositionAction : KeyAction()

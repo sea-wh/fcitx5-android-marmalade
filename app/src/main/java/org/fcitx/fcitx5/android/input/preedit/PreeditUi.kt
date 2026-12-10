@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.core.text.buildSpannedString
 import org.fcitx.fcitx5.android.core.FcitxEvent
+import org.fcitx.fcitx5.android.input.keyboard.T9LockProtocol
 import org.fcitx.fcitx5.android.data.theme.Theme
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
@@ -87,11 +88,12 @@ open class PreeditUi(
                 else inputPanel.auxUp.length + it
             }
         }
-        val downString = inputPanel.auxDown.toSpannedString(activeBkg)
+        val t9Metadata = inputPanel.auxDown.toString().startsWith(T9LockProtocol.PREFIX)
+        val downString = if (t9Metadata) SpannedString("") else inputPanel.auxDown.toSpannedString(activeBkg)
 
         // T9 keeps numeric key codes internally; show the pinyin hint from
         // auxUp while suppressing those raw digits in the composition row.
-        val hideNumericComposition = shouldHideT9NumericPreedit(
+        val hideNumericComposition = (isT9Layout && t9Metadata && inputPanel.auxUp.isNotEmpty()) || shouldHideT9NumericPreedit(
             isT9Layout = isT9Layout,
             preedit = inputPanel.preedit.toString(),
         )

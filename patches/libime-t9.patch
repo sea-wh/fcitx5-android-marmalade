@@ -45,7 +45,7 @@ index 047ee3c..a8c9bec 100644
      MatchedPinyinPaths newPaths;
      for (const auto &path : prevMatchedPaths) {
 diff --git a/src/libime/pinyin/pinyinencoder.cpp b/src/libime/pinyin/pinyinencoder.cpp
-index 553247c..f53b1b3 100644
+index 553247c..c9af48d 100644
 --- a/src/libime/pinyin/pinyinencoder.cpp
 +++ b/src/libime/pinyin/pinyinencoder.cpp
 @@ -126,6 +126,145 @@ static const auto finalMap =
@@ -194,12 +194,12 @@ index 553247c..f53b1b3 100644
  struct LongestMatchResult {
      bool valid;
      std::string_view match;
-@@ -199,6 +338,51 @@ PinyinEncoder::parseUserPinyin(std::string userPinyin,
+@@ -199,6 +338,66 @@ PinyinEncoder::parseUserPinyin(std::string userPinyin,
                                 PinyinFuzzyFlags flags) {
      SegmentGraph result{std::move(userPinyin)};
      auto pinyin = result.data();
 +
-+    if (isT9Input(pinyin)) {
++    if (isT9Input(pinyin) || pinyin.find('|') != std::string_view::npos) {
 +        const auto &t9 = getT9SyllableMap();
 +        std::priority_queue<size_t, std::vector<size_t>, std::greater<>> pending;
 +        pending.push(0);
@@ -211,6 +211,21 @@ index 553247c..f53b1b3 100644
 +            } while (!pending.empty() && pending.top() == top);
 +
 +            if (top >= pinyin.size()) {
++                continue;
++            }
++
++            // A locked syllable is a single exact graph edge.
++            if (pinyin[top] < '2' || pinyin[top] > '9') {
++                const auto lockEnd = pinyin.find('|', top);
++                if (lockEnd != std::string_view::npos && lockEnd > top &&
++                    std::all_of(pinyin.begin() + top, pinyin.begin() + lockEnd,
++                                [](char c) { return c >= 'a' && c <= 'z'; })) {
++                    result.addNext(top, lockEnd + 1);
++                    pending.push(lockEnd + 1);
++                } else {
++                    result.addNext(top, top + 1);
++                    pending.push(top + 1);
++                }
 +                continue;
 +            }
 +
@@ -246,7 +261,7 @@ index 553247c..f53b1b3 100644
      const auto end = pinyin.end();
  
      if (!profile) {
-@@ -754,8 +938,27 @@ void getFuzzy(FuzzyPinyinSyllables<FuzzyValue> &syls, PinyinSyllable syl,
+@@ -754,8 +953,50 @@ void getFuzzy(FuzzyPinyinSyllables<FuzzyValue> &syls, PinyinSyllable syl,
  template <typename FuzzyValue, typename Adjuster>
  FuzzyPinyinSyllables<FuzzyValue>
  stringToSyllablesImpl(std::string_view pinyinView, const PinyinMap &map,
@@ -254,6 +269,29 @@ index 553247c..f53b1b3 100644
 +                      PinyinFuzzyFlags flags, bool allowT9Prefix,
 +                      const Adjuster &adjuster) {
      FuzzyPinyinSyllables<FuzzyValue> result;
++
++    if (!pinyinView.empty() && pinyinView.back() == '|') {
++        const auto locked = pinyinView.substr(0, pinyinView.size() - 1);
++        std::string code;
++        for (char c : locked) {
++            const char digit = t9DigitForLetter(c);
++            if (!digit) break;
++            code += digit;
++        }
++        if (!code.empty() && code.size() == locked.size()) {
++            const auto &exact = getT9SyllableMap().exact;
++            if (auto it = exact.find(code); it != exact.end()) {
++                for (const auto &[initial, final] : it->second) {
++                    if (PinyinEncoder::initialToString(initial) +
++                            PinyinEncoder::finalToString(final) == locked) {
++                        getFuzzy(result, {initial, final}, PinyinFuzzyFlags{},
++                                 /*isSp=*/false, adjuster);
++                    }
++                }
++            }
++        }
++        if (!result.empty()) return result;
++    }
 +
 +    if (isT9Input(pinyinView)) {
 +        const auto &t9 = getT9SyllableMap();
@@ -275,7 +313,7 @@ index 553247c..f53b1b3 100644
      std::string pinyin(pinyinView);
      // we only want {M,N,R}/Invalid instead of {M,N,R}/Zero, so we could get
      // match for everything.
-@@ -828,17 +1031,25 @@ PinyinEncoder::stringToSyllables(std::string_view pinyinView,
+@@ -828,17 +1069,25 @@ PinyinEncoder::stringToSyllables(std::string_view pinyinView,
          return flags != PinyinFuzzyFlag::None;
      };
      return stringToSyllablesImpl<bool>(pinyinView, getPinyinMapV2(), flags,

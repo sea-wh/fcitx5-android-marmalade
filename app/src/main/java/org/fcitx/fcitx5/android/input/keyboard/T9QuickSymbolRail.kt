@@ -37,9 +37,27 @@ internal object T9SymbolPages {
 internal class T9QuickSymbolRail(
     context: Context,
     theme: Theme,
+    private val pages: List<List<String>> = T9SymbolPages.pages,
+    private val showSeparators: Boolean = true,
     private val onSymbol: (String) -> Unit
 ) : FrameLayout(context) {
     private var page = 0
+    private var pinyinChoices: List<T9LockProtocol.Choice>? = null
+    private var onPinyinChoice: ((T9LockProtocol.Choice) -> Unit)? = null
+    private val pageCount: Int
+        get() = pinyinChoices?.let { maxOf(1, (it.size + 3) / 4) } ?: pages.size
+
+    fun setPinyinChoices(
+        choices: List<T9LockProtocol.Choice>?,
+        onChoice: (T9LockProtocol.Choice) -> Unit
+    ) {
+        onPinyinChoice = onChoice
+        if (pinyinChoices == choices) return
+        pinyinChoices = choices
+        page = 0
+        renderPage()
+    }
+
     private var startX = 0f
     private var startY = 0f
     private var swiping = false
@@ -64,11 +82,15 @@ internal class T9QuickSymbolRail(
                     null, ColorDrawable(Color.WHITE)
                 )
                 isFocusable = true
-                setOnClickListener { onSymbol(T9SymbolPages.pages[page][index]) }
+                setOnClickListener {
+                    val choices = pinyinChoices
+                    if (choices == null) onSymbol(pages[page][index])
+                    else choices.getOrNull(page * 4 + index)?.let { onPinyinChoice?.invoke(it) }
+                }
             }
             labels.add(label)
             addView(label, LinearLayout.LayoutParams(-1, 0, 1f))
-            if (index < 3) {
+            if (showSeparators && index < 3) {
                 addView(View(context).apply {
                     setBackgroundColor(ColorUtils.blendARGB(
                         theme.altKeyBackgroundColor, theme.keyTextColor, 0.12f
@@ -93,14 +115,18 @@ internal class T9QuickSymbolRail(
 
     private fun renderPage() {
         labels.forEachIndexed { index, label ->
-            val symbol = T9SymbolPages.pages[page][index]
+            val choices = pinyinChoices
+            val symbol = if (choices == null) pages[page][index]
+                         else choices.getOrNull(page * 4 + index)?.label.orEmpty()
             label.text = symbol
             label.contentDescription = symbol
+            label.isEnabled = symbol.isNotEmpty()
+            label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (choices == null) 17f else 15f)
         }
     }
 
     private fun changePage(direction: Int): Boolean {
-        val next = T9SymbolPages.next(page, direction)
+        val next = (page + direction).coerceIn(0, pageCount - 1)
         if (next == page) return false
         page = next
         renderPage()
@@ -147,8 +173,8 @@ internal class T9QuickSymbolRail(
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        info.isScrollable = true
-        if (page < T9SymbolPages.pages.lastIndex)
+        info.isScrollable = pageCount > 1
+        if (page < pageCount - 1)
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
         if (page > 0)
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)

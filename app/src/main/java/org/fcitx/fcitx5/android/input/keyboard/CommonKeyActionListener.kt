@@ -9,6 +9,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxAPI
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.KeyStates
+import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.broadcast.PreeditEmptyStateComponent
@@ -95,6 +98,13 @@ class CommonKeyActionListener :
                 }
                 is SymAction -> service.postFcitxJob {
                     sendKey(action.sym, action.states)
+                }
+                KeyAction.T9SpaceAction -> service.postFcitxJob {
+                    // Select the first candidate only while composing, not during prediction.
+                    val composing = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()
+                    if (!composing || !select(0)) {
+                        sendKey(KeySym(FcitxKeyMapping.FcitxKey_space), KeyStates.Virtual)
+                    }
                 }
                 is CommitAction -> service.postFcitxJob {
                     commitAndReset()

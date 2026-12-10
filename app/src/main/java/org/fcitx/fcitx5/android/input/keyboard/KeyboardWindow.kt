@@ -20,6 +20,7 @@ import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.InputMethodEntry
+import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.bar.KawaiiBarComponent
 import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
@@ -138,6 +139,7 @@ class KeyboardWindow(
             if (it is T9Keyboard) {
                 it.setVoiceInputVisible(showVoiceInputButton.getValue() && !isPasswordInput)
                 it.setVoiceListening(service.marmaladeVoiceListening.value)
+                it.updatePinyinRail(fcitx.runImmediately { inputPanelCached.auxDown.toString() })
             }
         }
     }
@@ -296,6 +298,10 @@ class KeyboardWindow(
         currentKeyboard?.onInputMethodUpdate(ime)
     }
 
+    override fun onInputPanelUpdate(data: FcitxEvent.InputPanelEvent.Data) {
+        (currentKeyboard as? T9Keyboard)?.updatePinyinRail(data.auxDown.toString())
+    }
+
     override fun onPunctuationUpdate(mapping: Map<String, String>) {
         currentKeyboard?.onPunctuationUpdate(mapping)
     }
@@ -310,6 +316,9 @@ class KeyboardWindow(
             it.popupActionListener = popupActionListener
             it.onAttach()
             configureSpaceVoiceHold(it)
+            if (it is T9Keyboard) {
+                it.updatePinyinRail(fcitx.runImmediately { inputPanelCached.auxDown.toString() })
+            }
         }
         notifyBarLayoutChanged()
         observeVoiceListening()

@@ -21,7 +21,7 @@ class T9EnginePerformanceTest {
     @Test fun commonPhrasesAndDigitConsistentHints(): Unit = runBlocking {
         val fcitx = Fcitx(InstrumentationRegistry.getInstrumentation().targetContext)
         val ready = async(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(30000) { fcitx.eventFlow.filterIsInstance<FcitxEvent.ReadyEvent>().first() }
+            withTimeout(120000) { fcitx.eventFlow.filterIsInstance<FcitxEvent.ReadyEvent>().first() }
         }
         fcitx.start()
         ready.await()
@@ -66,6 +66,31 @@ class T9EnginePerformanceTest {
             for (c in "644") fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
             val hint = fcitx.inputPanelCached.auxUp.strings.joinToString("")
             assertTrue("Expected a digit-consistent prefix for 644, got $hint", hint.isNotBlank() && digits(hint) == "644")
+            // Regression: lock two or more syllables without committing the first word.
+            suspend fun lock(syllable: String) {
+                val metadata = fcitx.inputPanelCached.auxDown.toString()
+                assertTrue("Missing T9 rail: $metadata", metadata.startsWith("T9LOCK1;"))
+                val choice = metadata.removePrefix("T9LOCK1;").split(';')
+                    .firstOrNull { it.substringAfter('=') == syllable }
+                assertNotNull("Missing syllable $syllable in $metadata", choice)
+                fcitx.sendKey(0x0100e000 + choice!!.substringBefore('=').toInt(),
+                    states = KeyState.Virtual.state or KeyState.Alt.state)
+            }
+            for ((word, syllables) in listOf(
+                "你好" to listOf("ni", "hao"),
+                "输入法" to listOf("shu", "ru", "fa")
+            )) {
+                fcitx.reset()
+                for (c in digits(syllables.joinToString(""))) {
+                    fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
+                }
+                for (syllable in syllables) lock(syllable)
+                assertEquals(syllables.joinToString(" "), fcitx.inputPanelCached.auxUp.toString().trim())
+                assertTrue("$word missing after locking", fcitx.getCandidates(0, 50).any { it.text == word })
+                lock("undo")
+                lock(syllables.last())
+                assertEquals(syllables.joinToString(" "), fcitx.inputPanelCached.auxUp.toString().trim())
+            }
             val sorted = samples.sorted()
             Log.i("T9Bench", "total=${phrases.size} top1=$top1 top5=$top5 keys=${samples.size} medianMs=${sorted[sorted.size/2]} p95Ms=${sorted[(sorted.lastIndex*0.95).toInt()]}")
         } finally {

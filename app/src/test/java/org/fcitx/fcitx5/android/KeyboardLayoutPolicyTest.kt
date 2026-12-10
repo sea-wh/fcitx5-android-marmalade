@@ -34,7 +34,7 @@ class KeyboardLayoutPolicyTest {
     }
 
     @Test fun numericReturnResolvesCurrentTextLanguageInsteadOfForcingT9() {
-        assertTrue(T9NumberKeyboard.Layout.last().first().behaviors.any {
+        assertTrue(T9NumberKeyboard.Layout.last()[1].behaviors.any {
             it is KeyDef.Behavior.Press &&
                 it.action == KeyAction.LayoutSwitchAction(T9NumberKeyboard.ReturnToText)
         })

@@ -141,7 +141,7 @@ class T9Keyboard(
                     KeyAction.LayoutSwitchAction(T9NumberKeyboard.Name),
                     SIDE_WIDTH
                 ),
-                SpaceKey(),
+                SpaceKey(KeyAction.T9SpaceAction),
                 T9TextActionKey(
                     "中/英",
                     KeyAction.LangSwitchAction,
@@ -155,6 +155,15 @@ class T9Keyboard(
 
     private val quickSymbolRail = T9QuickSymbolRail(context, theme) { symbol ->
         onAction(KeyAction.FcitxKeyAction(symbol))
+    }
+
+    fun updatePinyinRail(metadata: String) {
+        quickSymbolRail.setPinyinChoices(T9LockProtocol.parse(metadata)) { choice ->
+            onAction(KeyAction.SymAction(
+                KeySym(T9LockProtocol.KEY_BASE + choice.id),
+                KeyStates(KeyState.Virtual, KeyState.Alt)
+            ))
+        }
     }
 
     override fun onAttach() {

@@ -204,7 +204,9 @@ class LanguageKey : KeyDef(
     )
 )
 
-class SpaceKey : KeyDef(
+class SpaceKey(
+    pressAction: KeyAction = KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_space))
+) : KeyDef(
     Appearance.Text(
         displayText = " ",
         textSize = 13f,
@@ -214,7 +216,7 @@ class SpaceKey : KeyDef(
         soundEffect = InputFeedbacks.SoundEffect.SpaceBar
     ),
     setOf(
-        Behavior.Press(KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_space))),
+        Behavior.Press(pressAction),
         Behavior.LongPress(KeyAction.SpaceLongPressAction)
     )
 )

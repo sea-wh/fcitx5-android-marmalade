@@ -62,11 +62,7 @@ class T9KeyboardLayoutTest {
                 KeyAction.LayoutSwitchAction(T9NumberKeyboard.Name)
             )
         )
-        assertTrue(layout[3][2].hasPressAction(KeyAction.SymAction(
-            org.fcitx.fcitx5.android.core.KeySym(
-                org.fcitx.fcitx5.android.core.FcitxKeyMapping.FcitxKey_space
-            )
-        )))
+        assertTrue(layout[3][2].hasPressAction(KeyAction.T9SpaceAction))
         assertTrue(layout[3][3].hasPressAction(KeyAction.LangSwitchAction))
         assertTrue(layout[3][4].hasPressAction(KeyAction.SymAction(
             org.fcitx.fcitx5.android.core.KeySym(
