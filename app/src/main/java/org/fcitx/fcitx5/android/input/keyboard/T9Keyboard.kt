@@ -174,22 +174,12 @@ class T9Keyboard(
     private val voiceIcon = ImageView(context).apply {
         setImageResource(R.drawable.ic_baseline_keyboard_voice_24)
         imageTintList = ColorStateList.valueOf(theme.altKeyTextColor)
-        contentDescription = context.getString(R.string.start_voice_input)
-        isClickable = true
-        isFocusable = true
-        setOnClickListener {
-            keyActionListener?.onKeyAction(
-                KeyAction.VoiceInputAction,
-                KeyActionListener.Source.Keyboard
-            )
-        }
-        setOnLongClickListener {
-            keyActionListener?.onKeyAction(
-                KeyAction.VoiceInputSettingsAction,
-                KeyActionListener.Source.Keyboard
-            )
-            true
-        }
+        // The entire spacebar, including the icon, must be one touch target.
+        // A clickable overlay steals the down/up sequence from the space key.
+        isClickable = false
+        isLongClickable = false
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     init {
@@ -207,8 +197,8 @@ class T9Keyboard(
             }
         )
 
-        // The microphone is visually embedded in the wide space bar. The
-        // surrounding space-bar area still inserts a normal space.
+        // Non-interactive recording indicator over the spacebar. Touches
+        // pass through to the underlying key for both tap and hold.
         addView(
             voiceIcon,
             ConstraintLayout.LayoutParams(dp(22), dp(22)).apply {

@@ -119,7 +119,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
     override fun setEnabled(enabled: Boolean) {
         super.setEnabled(enabled)
         if (!enabled) {
-            isPressed = false
+            cancelGestures()
         }
     }
 
@@ -132,11 +132,9 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     private fun resetState() {
         touchMovedOutside = false
-        if (longPressEnabled) {
-            longPressTriggered = false
-            longPressJob?.cancel()
-            longPressJob = null
-        }
+        longPressTriggered = false
+        longPressJob?.cancel()
+        longPressJob = null
         if (repeatEnabled) {
             repeatStarted = false
             repeatJob?.cancel()
@@ -157,6 +155,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     fun cancelGestures() {
         cancelVoiceHold()
+        parent?.requestDisallowInterceptTouchEvent(false)
         isPressed = false
         resetState()
         // reset double tap state on cancel
@@ -180,7 +179,10 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 cancelVoiceHold()
                 spaceVoiceHold.down(y)
                 dispatchGestureEvent(GestureType.Down, x, y)
-                if (longPressEnabled) {
+                if (voiceHoldStart != null) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (longPressEnabled || voiceHoldStart != null) {
                     longPressJob?.cancel()
                     longPressJob = lifecycleScope.launch {
                         val holdStart = voiceHoldStart
@@ -219,6 +221,11 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_UP -> {
                 isPressed = false
                 InputFeedbacks.hapticFeedback(this, longPress = true, keyUp = true)
+                // Cancel pending start before release, so a short tap never
+                // starts recording after the finger has gone up.
+                longPressJob?.cancel()
+                longPressJob = null
+                parent?.requestDisallowInterceptTouchEvent(false)
                 val voiceGestureConsumed = spaceVoiceHold.triggered
                 if (voiceGestureConsumed) {
                     spaceVoiceHold.finish(spaceVoiceHold.movedUp(y, voiceCancelDistance)) { id, cancelled ->
@@ -254,6 +261,17 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 drawableHotspotChanged(x, y)
                 if (spaceVoiceHold.triggered) {
                     if (spaceVoiceHold.movedUp(y, voiceCancelDistance)) cancelVoiceHold()
+                    return true
+                }
+                // Spacebar in push-to-talk mode must not turn a small finger
+                // movement into a cursor swipe or cancel its long-press timer.
+                if (voiceHoldStart != null) {
+                    if (spaceVoiceHold.movedUp(y, voiceCancelDistance)) {
+                        touchMovedOutside = true
+                        longPressJob?.cancel()
+                        longPressJob = null
+                        isPressed = false
+                    }
                     return true
                 }
                 if (!touchMovedOutside && !pointInView(x, y)) {

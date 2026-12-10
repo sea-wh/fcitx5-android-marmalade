@@ -118,10 +118,17 @@ internal class T9QuickSymbolRail(
             val choices = pinyinChoices
             val symbol = if (choices == null) pages[page][index]
                          else choices.getOrNull(page * 4 + index)?.label.orEmpty()
-            label.text = symbol
-            label.contentDescription = symbol
-            label.isEnabled = symbol.isNotEmpty()
-            label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (choices == null) 17f else 15f)
+            if (label.text.toString() != symbol) {
+                label.text = symbol
+                label.contentDescription = symbol
+            }
+            val enabled = symbol.isNotEmpty()
+            if (label.isEnabled != enabled) label.isEnabled = enabled
+            val size = if (choices == null) 17f else 15f
+            val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, size, resources.displayMetrics)
+            if (abs(label.textSize - px) > 0.1f) {
+                label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size)
+            }
         }
     }
 

@@ -83,7 +83,7 @@ class TextKeyboard(
             listOf(
                 LayoutSwitchKey("?123", ""),
                 CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
-                SpaceKey(),
+                SpaceKey(KeyAction.T9SpaceAction),
                 SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
                 LanguageTextKey(),
                 ReturnKey()

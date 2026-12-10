@@ -100,14 +100,18 @@ class CommonKeyActionListener :
                     sendKey(action.sym, action.states)
                 }
                 KeyAction.T9SpaceAction -> service.postFcitxJob {
-                    // Select the first candidate only while composing, not during prediction.
-                    val composing = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()
-                    if (!composing) {
-                        // Prediction candidates must not intercept a literal space.
-                        reset()
-                        service.lifecycleScope.launch { service.commitText(" ") }
-                    } else if (!select(0)) {
+                    if (!inputMethodEntryCached.languageCode.startsWith("zh")) {
                         sendKey(KeySym(FcitxKeyMapping.FcitxKey_space), KeyStates.Virtual)
+                    } else {
+                        val composing = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()
+                        // Commit pending Chinese text before inserting the literal
+                        // space. Do not select an idle prediction candidate.
+                        if (composing && !select(0)) {
+                            sendKey(KeySym(FcitxKeyMapping.FcitxKey_space), KeyStates.Virtual)
+                        } else {
+                            reset()
+                            service.lifecycleScope.launch { service.commitText(" ") }
+                        }
                     }
                 }
                 is CommitAction -> service.postFcitxJob {

@@ -5,7 +5,6 @@
 
 package org.fcitx.fcitx5.android.input.candidates.horizontal
 
-import android.annotation.SuppressLint
 import android.view.ViewGroup
 import androidx.annotation.CallSuper
 import androidx.recyclerview.widget.RecyclerView
@@ -32,16 +31,31 @@ open class HorizontalCandidateViewAdapter(val theme: Theme) :
     var total = -1
         private set
 
-    @SuppressLint("NotifyDataSetChanged")
-    fun updateCandidates(data: Array<CandidateWord>, total: Int) {
+    /** Candidate indices are slots in the current native result, not word IDs.
+     * Keep unchanged slots bound; avoid full RecyclerView invalidation on each key.
+     */
+    fun updateCandidates(data: Array<CandidateWord>, total: Int, forceRebind: Boolean = false) {
+        val previous = candidates
         this.candidates = data
         this.total = total
-        notifyDataSetChanged()
+        val common = minOf(previous.size, data.size)
+        var start = -1
+        for (i in 0 until common) {
+            val changed = forceRebind || previous[i] != data[i]
+            if (changed && start < 0) start = i
+            if (!changed && start >= 0) {
+                notifyItemRangeChanged(start, i - start)
+                start = -1
+            }
+        }
+        if (start >= 0) notifyItemRangeChanged(start, common - start)
+        if (data.size > common) notifyItemRangeInserted(common, data.size - common)
+        if (previous.size > common) notifyItemRangeRemoved(common, previous.size - common)
     }
 
     override fun getItemCount() = candidates.size
 
-    override fun getItemId(position: Int) = candidates.getOrNull(position).hashCode().toLong()
+    override fun getItemId(position: Int) = position.toLong()
 
     @CallSuper
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CandidateViewHolder {

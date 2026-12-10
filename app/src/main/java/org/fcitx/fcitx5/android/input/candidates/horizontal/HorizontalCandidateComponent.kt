@@ -170,6 +170,11 @@ class HorizontalCandidateComponent :
         val candidates = data.candidates
         val total = data.total
         val maxSpanCount = maxSpanCountPref.getValue()
+        val oldMinWidth = layoutMinWidth
+        val oldFlexGrow = layoutFlexGrow
+        val oldSecondPass = secondLayoutPassNeeded
+        val sameCandidates = adapter.candidates.contentEquals(candidates)
+        val sameTotal = adapter.total == total
         when (fillStyle) {
             NeverFillWidth -> {
                 layoutMinWidth = 0
@@ -189,7 +194,12 @@ class HorizontalCandidateComponent :
                 secondLayoutPassNeeded = false
             }
         }
-        adapter.updateCandidates(candidates, total)
+        val layoutChanged = oldMinWidth != layoutMinWidth ||
+            oldFlexGrow != layoutFlexGrow || oldSecondPass != secondLayoutPassNeeded
+        if (sameCandidates && sameTotal && !layoutChanged) return
+        // A new count or sizing policy can affect flexbox's second pass.
+        adapter.updateCandidates(candidates, total, forceRebind = layoutChanged)
+        if (sameCandidates && !layoutChanged) refreshExpanded(view.childCount)
         // not sure why empty candidates won't trigger `FlexboxLayoutManager#onLayoutCompleted()`
         if (candidates.isEmpty()) {
             refreshExpanded(0)
