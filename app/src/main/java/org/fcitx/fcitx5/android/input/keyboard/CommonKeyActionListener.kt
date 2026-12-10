@@ -102,7 +102,11 @@ class CommonKeyActionListener :
                 KeyAction.T9SpaceAction -> service.postFcitxJob {
                     // Select the first candidate only while composing, not during prediction.
                     val composing = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()
-                    if (!composing || !select(0)) {
+                    if (!composing) {
+                        // Prediction candidates must not intercept a literal space.
+                        reset()
+                        service.lifecycleScope.launch { service.commitText(" ") }
+                    } else if (!select(0)) {
                         sendKey(KeySym(FcitxKeyMapping.FcitxKey_space), KeyStates.Virtual)
                     }
                 }

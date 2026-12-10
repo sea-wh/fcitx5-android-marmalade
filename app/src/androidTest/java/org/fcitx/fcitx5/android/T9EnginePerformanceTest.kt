@@ -84,7 +84,13 @@ class T9EnginePerformanceTest {
                 for (c in digits(syllables.joinToString(""))) {
                     fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
                 }
-                for (syllable in syllables) lock(syllable)
+                for (syllable in syllables) {
+                    lock(syllable)
+                    val firstPage = fcitx.inputPanelCached.auxDown.toString()
+                        .removePrefix("T9LOCK1;").split(';').take(4)
+                    assertTrue("Undo must be visible on first page: $firstPage",
+                        firstPage.any { it == "1023=undo" })
+                }
                 assertEquals(syllables.joinToString(" "), fcitx.inputPanelCached.auxUp.toString().trim())
                 assertTrue("$word missing after locking", fcitx.getCandidates(0, 50).any { it.text == word })
                 lock("undo")
@@ -93,6 +99,102 @@ class T9EnginePerformanceTest {
             }
             val sorted = samples.sorted()
             Log.i("T9Bench", "total=${phrases.size} top1=$top1 top5=$top5 keys=${samples.size} medianMs=${sorted[sorted.size/2]} p95Ms=${sorted[(sorted.lastIndex*0.95).toInt()]}")
+
+            // Use varied phrases, not only the original easy two-character words.
+            // Record misses rather than hide them or impose an unmeasured target.
+            suspend fun measure(group: String, cases: List<Pair<String, String>>) {
+                var first = 0
+                var five = 0
+                var twenty = 0
+                var nonempty = 0
+                val timings = mutableListOf<Double>()
+                for ((word, spelling) in cases) {
+                    fcitx.reset()
+                    val code = digits(spelling)
+                    for (c in code) {
+                        val start = SystemClock.elapsedRealtimeNanos()
+                        fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
+                        timings += (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+                    }
+                    val candidates = fcitx.getCandidates(0, 20).map { it.text }
+                    val rank = candidates.indexOf(word) + 1
+                    if (rank == 1) first++
+                    if (rank in 1..5) five++
+                    if (rank in 1..20) twenty++
+                    if (candidates.isNotEmpty()) nonempty++
+                    Log.i("T9Corpus", "$group word=$word code=$code rank=$rank first=${candidates.firstOrNull()}")
+                }
+                val times = timings.sorted()
+                Log.i("T9Corpus", "$group total=${cases.size} top1=$first top5=$five top20=$twenty nonempty=$nonempty medianMs=${times[times.size/2]} p95Ms=${times[(times.lastIndex*0.95).toInt()]}")
+            }
+            measure("words", listOf(
+                "早上好" to "zaoshanghao", "没问题" to "meiwenti",
+                "计算机" to "jisuanji", "数据库" to "shujuku",
+                "学习" to "xuexi", "手机" to "shouji",
+                "山东" to "shandong", "潍坊" to "weifang",
+                "开发工程师" to "kaifagongchengshi", "工作顺利" to "gongzuoshunli",
+                "测试一下" to "ceshiyixia", "谢谢你" to "xiexieni"
+            ))
+            measure("sentences", listOf(
+                "今天天气不错" to "jintiantianqibucuo",
+                "我们明天见" to "womenmingtianjian",
+                "我想回家" to "woxianghuijia",
+                "你吃饭了吗" to "nichifanlema",
+                "输入法很好用" to "shurufahenhaoyong",
+                "这个怎么解决" to "zhegezenmejiejue",
+                "现在什么情况" to "xianzaishenmeqingkuang",
+                "晚上一起吃饭" to "wanshangyiqichifan"
+            ))
+            measure("initials", listOf(
+                "你好" to "nh", "谢谢" to "xx", "中国" to "zg",
+                "我们" to "wm", "明天" to "mt", "输入法" to "srf",
+                "没问题" to "mwt", "数据库" to "sjk"
+            ))
+
+            // Verify selecting a shortcut commits the complete word, not a digit
+            // prefix or an unrelated normal-pinyin candidate.
+            for ((word, spelling) in listOf("中国" to "zg", "没问题" to "mwt", "工程师" to "gcs")) {
+                fcitx.reset()
+                for (c in digits(spelling)) {
+                    fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
+                }
+                val candidates = fcitx.getCandidates(0, 20).map { it.text }
+                val index = candidates.indexOf(word)
+                assertTrue("Missing shortcut $word: $candidates", index in 0..19)
+                val committed = async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5000) {
+                        fcitx.eventFlow.filterIsInstance<FcitxEvent.CommitStringEvent>().first()
+                    }
+                }
+                assertTrue("Shortcut selection failed: $word", fcitx.select(index))
+                assertEquals(word, committed.await().data.text)
+                Log.i("T9Corpus", "shortcut commit word=$word rank=${index + 1}")
+            }
+
+            // Explicitly exercise real candidate selection, commit and local learning.
+            // This only trains the disposable emulator dictionary.
+            suspend fun feedLearningWord(): List<String> {
+                fcitx.reset()
+                for (c in digits("xiexie")) {
+                    fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
+                }
+                return fcitx.getCandidates(0, 20).map { it.text }
+            }
+            val before = feedLearningWord().indexOf("谢谢") + 1
+            repeat(3) {
+                val candidates = feedLearningWord()
+                val index = candidates.indexOf("谢谢")
+                assertTrue("Learning test word missing", index >= 0)
+                val committed = async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5000) {
+                        fcitx.eventFlow.filterIsInstance<FcitxEvent.CommitStringEvent>().first()
+                    }
+                }
+                assertTrue(fcitx.select(index))
+                assertEquals("谢谢", committed.await().data.text)
+            }
+            val after = feedLearningWord().indexOf("谢谢") + 1
+            Log.i("T9Corpus", "learning word=谢谢 before=$before after=$after selections=3")
         } finally {
             fcitx.reset()
             fcitx.focus(false)

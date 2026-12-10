@@ -1,8 +1,16 @@
 diff --git a/im/pinyin/pinyin.cpp b/im/pinyin/pinyin.cpp
-index 7047c16..4afb43e 100644
+index 7047c16..b041883 100644
 --- a/im/pinyin/pinyin.cpp
 +++ b/im/pinyin/pinyin.cpp
-@@ -424,6 +424,7 @@ std::pair<Text, Text> PinyinEngine::preedit(InputContext *inputContext) const {
+@@ -61,6 +61,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <functional>
++#include <unordered_map>
+ #include <future>
+ #include <ios>
+ #include <istream>
+@@ -424,6 +425,7 @@ std::pair<Text, Text> PinyinEngine::preedit(InputContext *inputContext) const {
      // Use const ref to avoid accidentally change anything.
      const auto &context = state->context_;
      auto preeditWithCursor = context.preeditWithCursor();
@@ -10,7 +18,7 @@ index 7047c16..4afb43e 100644
      // client preedit can be empty/pinyin/preview depends on config
      Text clientPreedit;
      Text preedit;
-@@ -468,9 +469,9 @@ PinyinEngine::preeditCommitString(InputContext *inputContext) const {
+@@ -468,9 +470,9 @@ PinyinEngine::preeditCommitString(InputContext *inputContext) const {
      const auto &userInput = context.userInput();
      const auto selectedLength = context.selectedLength();
  
@@ -23,7 +31,7 @@ index 7047c16..4afb43e 100644
  }
  
  void PinyinEngine::updatePreedit(InputContext *inputContext) const {
-@@ -525,6 +526,103 @@ void PinyinEngine::updatePuncCandidate(
+@@ -525,6 +527,283 @@ void PinyinEngine::updatePuncCandidate(
      inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
  }
  
@@ -39,6 +47,162 @@ index 7047c16..4afb43e 100644
 +    }
 +    return result;
 +}
++
++// A small, independent offline abbreviation index. This is deliberately
++// bounded and does not alter the LibIME segmentation graph or beam search.
++// Entries are hand-curated common words, in approximate usage order.
++struct T9ShortEntry {
++    std::string_view word;
++    std::string_view spelling;
++};
++
++static const auto &t9ShortIndex() {
++    static const auto index = [] {
++        constexpr T9ShortEntry words[] = {
++            {"你好", "ni'hao"},
++            {"我们", "wo'men"},
++            {"中国", "zhong'guo"},
++            {"谢谢", "xie'xie"},
++            {"明天", "ming'tian"},
++            {"今天", "jin'tian"},
++            {"输入法", "shu'ru'fa"},
++            {"没问题", "mei'wen'ti"},
++            {"数据库", "shu'ju'ku"},
++            {"好的", "hao'de"},
++            {"可以", "ke'yi"},
++            {"知道", "zhi'dao"},
++            {"收到", "shou'dao"},
++            {"再见", "zai'jian"},
++            {"晚安", "wan'an"},
++            {"早安", "zao'an"},
++            {"现在", "xian'zai"},
++            {"以后", "yi'hou"},
++            {"以前", "yi'qian"},
++            {"昨天", "zuo'tian"},
++            {"后天", "hou'tian"},
++            {"时间", "shi'jian"},
++            {"事情", "shi'qing"},
++            {"什么", "shen'me"},
++            {"怎么", "zen'me"},
++            {"为什么", "wei'shen'me"},
++            {"哪里", "na'li"},
++            {"这里", "zhe'li"},
++            {"那里", "na'li"},
++            {"这样", "zhe'yang"},
++            {"那样", "na'yang"},
++            {"可能", "ke'neng"},
++            {"应该", "ying'gai"},
++            {"需要", "xu'yao"},
++            {"希望", "xi'wang"},
++            {"不用", "bu'yong"},
++            {"不要", "bu'yao"},
++            {"没有", "mei'you"},
++            {"不是", "bu'shi"},
++            {"还是", "hai'shi"},
++            {"已经", "yi'jing"},
++            {"马上", "ma'shang"},
++            {"一起", "yi'qi"},
++            {"回家", "hui'jia"},
++            {"吃饭", "chi'fan"},
++            {"喝水", "he'shui"},
++            {"睡觉", "shui'jiao"},
++            {"休息", "xiu'xi"},
++            {"工作", "gong'zuo"},
++            {"学习", "xue'xi"},
++            {"朋友", "peng'you"},
++            {"家人", "jia'ren"},
++            {"手机", "shou'ji"},
++            {"电脑", "dian'nao"},
++            {"电话", "dian'hua"},
++            {"消息", "xiao'xi"},
++            {"联系", "lian'xi"},
++            {"方便", "fang'bian"},
++            {"问题", "wen'ti"},
++            {"情况", "qing'kuang"},
++            {"解决", "jie'jue"},
++            {"检查", "jian'cha"},
++            {"确认", "que'ren"},
++            {"完成", "wan'cheng"},
++            {"继续", "ji'xu"},
++            {"开始", "kai'shi"},
++            {"结束", "jie'shu"},
++            {"修改", "xiu'gai"},
++            {"保存", "bao'cun"},
++            {"打开", "da'kai"},
++            {"关闭", "guan'bi"},
++            {"文件", "wen'jian"},
++            {"系统", "xi'tong"},
++            {"软件", "ruan'jian"},
++            {"网络", "wang'luo"},
++            {"开发", "kai'fa"},
++            {"测试", "ce'shi"},
++            {"数据", "shu'ju"},
++            {"报表", "bao'biao"},
++            {"订单", "ding'dan"},
++            {"客户", "ke'hu"},
++            {"公司", "gong'si"},
++            {"会议", "hui'yi"},
++            {"计划", "ji'hua"},
++            {"任务", "ren'wu"},
++            {"安排", "an'pai"},
++            {"进度", "jin'du"},
++            {"天气", "tian'qi"},
++            {"开心", "kai'xin"},
++            {"快乐", "kuai'le"},
++            {"生日", "sheng'ri"},
++            {"周末", "zhou'mo"},
++            {"辛苦了", "xin'ku'le"},
++            {"对不起", "dui'bu'qi"},
++            {"没关系", "mei'guan'xi"},
++            {"不客气", "bu'ke'qi"},
++            {"早上好", "zao'shang'hao"},
++            {"下午好", "xia'wu'hao"},
++            {"计算机", "ji'suan'ji"},
++            {"工程师", "gong'cheng'shi"},
++            {"多少钱", "duo'shao'qian"},
++            {"怎么样", "zen'me'yang"},
++            {"怎么办", "zen'me'ban"},
++        };
++        std::unordered_map<std::string, std::vector<T9ShortEntry>> result;
++        for (const auto &entry : words) {
++            std::string initials;
++            bool start = true;
++            for (char c : entry.spelling) {
++                if (c == '\'') { start = true; continue; }
++                if (start) { initials += c; start = false; }
++            }
++            auto code = t9Digits(initials);
++            if (code.size() >= 2 && code.size() <= 3)
++                result[code].push_back(entry);
++        }
++        return result;
++    }();
++    return index;
++}
++
++// Preserve real pinyin when selecting a shortcut, so the existing learning
++// and context prediction logic receives an ordinary word with encoded pinyin.
++class T9ShortCandidateWord final : public PinyinAbstractCandidateWord {
++public:
++    T9ShortCandidateWord(PinyinEngine *engine, size_t length,
++                         CandidateOrder order, const T9ShortEntry &entry)
++        : PinyinAbstractCandidateWord(length, order), engine_(engine) {
++        const auto encoded = libime::PinyinEncoder::encodeFullPinyinWithFlags(
++            entry.spelling, libime::PinyinFuzzyFlag::VE_UE);
++        encoded_.assign(encoded.begin(), encoded.end());
++        setText(Text(std::string(entry.word)));
++        setComment(Text("简拼"));
++    }
++    void select(InputContext *inputContext) const override {
++        auto *state = inputContext->propertyFor(&engine_->factory());
++        state->context_.selectCustom(selectLength_, text().toString(), encoded_);
++        engine_->updateUI(inputContext);
++    }
++
++private:
++    PinyinEngine *engine_;
++    std::string encoded_;
++};
 +
 +static bool isT9Composition(std::string_view raw) {
 +    if (raw.empty()) return false;
@@ -86,13 +250,31 @@ index 7047c16..4afb43e 100644
 +static constexpr uint32_t t9LockKeyBase = 0x0100e000;
 +static constexpr uint32_t t9UndoId = 1023;
 +
++// The syllable table is immutable: index once instead of encoding every
++// syllable on every keystroke. Keep the existing stable lock IDs.
++static const auto &t9LockIndex() {
++    static const auto index = [] {
++        std::unordered_map<std::string, std::vector<size_t>> result;
++        const auto &syllables = t9LockSyllables();
++        for (size_t i = 0; i < syllables.size() && i < t9UndoId; ++i) {
++            result[t9Digits(syllables[i])].push_back(i);
++        }
++        return result;
++    }();
++    return index;
++}
++
 +static std::string t9LockMetadata(std::string_view raw, const std::string &preferred) {
 +    std::string result = "T9LOCK1;";
 +    const auto remaining = t9Remaining(raw);
 +    const auto &syllables = t9LockSyllables();
 +    std::vector<size_t> choices;
-+    for (size_t i = 0; i < syllables.size() && i < t9UndoId; ++i) {
-+        if (remaining.starts_with(t9Digits(syllables[i]))) choices.push_back(i);
++    const auto &index = t9LockIndex();
++    for (size_t length = 1; length <= std::min<size_t>(6, remaining.size()); ++length) {
++        const auto it = index.find(std::string(remaining.substr(0, length)));
++        if (it != index.end()) {
++            choices.insert(choices.end(), it->second.begin(), it->second.end());
++        }
 +    }
 +    std::sort(choices.begin(), choices.end(), [&](size_t a, size_t b) {
 +        const bool ap = syllables[a] == preferred, bp = syllables[b] == preferred;
@@ -101,9 +283,15 @@ index 7047c16..4afb43e 100644
 +            return syllables[a].size() > syllables[b].size();
 +        return a < b;
 +    });
-+    for (auto i : choices) result += std::to_string(i) + "=" + syllables[i] + ";";
-+    if (raw.find('|') != std::string_view::npos)
-+        result += std::to_string(t9UndoId) + "=undo;";
++    // Keep undo on the visible first page without displacing the preferred
++    // syllable. The remaining choices can still be reached by scrolling.
++    if (raw.find('|') != std::string_view::npos) {
++        choices.insert(choices.begin() + std::min<size_t>(3, choices.size()), t9UndoId);
++    }
++    for (auto i : choices) {
++        result += std::to_string(i) + "=" +
++                  (i == t9UndoId ? std::string("undo") : syllables[i]) + ";";
++    }
 +    return result;
 +}
 +
@@ -127,7 +315,7 @@ index 7047c16..4afb43e 100644
  void PinyinEngine::updateUI(InputContext *inputContext) {
      auto *state = inputContext->propertyFor(&factory_);
      inputContext->inputPanel().reset();
-@@ -552,6 +650,27 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+@@ -552,6 +831,27 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
          auto &inputPanel = inputContext->inputPanel();
          // Update candidate
          const auto &pinyinCandidates = context.candidatesToCursor();
@@ -155,7 +343,43 @@ index 7047c16..4afb43e 100644
          if (pinyinCandidates.empty()) {
              break;
          }
-@@ -850,7 +969,24 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+@@ -607,6 +907,35 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+         } while (false);
+         /// }}}
+ 
++        // Only offer whole-input shortcuts on pure short T9 codes. Keep the
++        // native first candidate and user-defined phrases ahead of shortcuts.
++        if (t9Active && selectedLength == 0 && fullResult &&
++            rawT9.size() >= 2 && rawT9.size() <= 3 &&
++            rawT9.find('|') == std::string::npos) {
++            const auto &index = t9ShortIndex();
++            if (const auto it = index.find(rawT9); it != index.end()) {
++                size_t added = 0;
++                for (const auto &entry : it->second) {
++                    if (added >= 4) break;
++                    const std::string word(entry.word);
++                    if (customCandidateMap.contains(word)) continue;
++                    // Preserve native #1 and its normal selection behavior.
++                    if (!pinyinCandidates.empty() &&
++                        pinyinCandidates.front().toString() == word) continue;
++                    try {
++                        customCandidateMap.emplace(word,
++                            std::make_unique<T9ShortCandidateWord>(
++                                this, rawT9.size(),
++                                CandidateOrder{1 + added, customCandidateMap.size()},
++                                entry));
++                        ++added;
++                    } catch (const std::invalid_argument &) {
++                        // A malformed optional entry must never break typing.
++                    }
++                }
++            }
++        }
++
+         /// Create cloud candidate. {{{
+         if (*config_.cloudPinyinEnabled && cloudpinyin() &&
+             !inputContext->capabilityFlags().testAny(
+@@ -850,7 +1179,24 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
              std::make_unique<PinyinTabbedCandidateList>(this, inputContext,
                                                          candidateList.get()));
          inputPanel.setCandidateList(std::move(candidateList));
@@ -181,7 +405,7 @@ index 7047c16..4afb43e 100644
      inputContext->updatePreedit();
      inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
  }
-@@ -2087,6 +2223,101 @@ void PinyinEngine::keyEvent(const InputMethodEntry &entry, KeyEvent &event) {
+@@ -2087,6 +2433,101 @@ void PinyinEngine::keyEvent(const InputMethodEntry &entry, KeyEvent &event) {
              return utf8::UCS4ToUTF8(keyChr.get());
          }).share();
  
