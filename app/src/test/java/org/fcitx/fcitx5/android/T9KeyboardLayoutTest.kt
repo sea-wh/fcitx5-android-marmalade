@@ -72,6 +72,14 @@ class T9KeyboardLayoutTest {
     }
 
     @Test
+    fun spaceActionsAreIndependentForNineAndTwentySixKeys() {
+        assertTrue(T9Keyboard.Layout[3][2].hasPressAction(KeyAction.T9SpaceAction))
+        val textSpace = org.fcitx.fcitx5.android.input.keyboard.TextKeyboard.Layout[3][2]
+        assertTrue(textSpace.hasPressAction(KeyAction.TextSpaceAction))
+        assertTrue(!textSpace.hasPressAction(KeyAction.T9SpaceAction))
+    }
+
+    @Test
     fun rightRailKeepsDeleteResetAndZeroInSogouPositions() {
         val layout = T9Keyboard.Layout
 

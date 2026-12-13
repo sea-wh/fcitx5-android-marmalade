@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.CandidateAction
 import org.fcitx.fcitx5.android.core.FcitxEvent
-import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.BooleanKey.ExpandedCandidatesEmpty
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.TransitionEvent.ExpandedCandidatesAttached
@@ -104,16 +103,24 @@ abstract class BaseExpandedCandidateWindow<T : BaseExpandedCandidateWindow<T>> :
 
     val tabsAdapter by lazy {
         object : CandidateTabActionsAdapter(theme, false) {
-            override fun onTriggerTabAction(id: Int) {
-                fcitx.launchOnReady { it.triggerCandidateListTabAction(id) }
+            override fun onTriggerTabAction(action: CandidateAction) {
+                service.postFcitxJob {
+                    if (inputPanelCached.tabs.any { it == action }) {
+                        triggerCandidateListTabAction(action.id)
+                    }
+                }
             }
         }
     }
 
     val pinnedTabsAdapter by lazy {
         object : CandidateTabActionsAdapter(theme, true) {
-            override fun onTriggerTabAction(id: Int) {
-                fcitx.launchOnReady { it.triggerCandidateListTabAction(id) }
+            override fun onTriggerTabAction(action: CandidateAction) {
+                service.postFcitxJob {
+                    if (inputPanelCached.tabs.any { it == action }) {
+                        triggerCandidateListTabAction(action.id)
+                    }
+                }
             }
         }
     }
@@ -179,10 +186,23 @@ abstract class BaseExpandedCandidateWindow<T : BaseExpandedCandidateWindow<T>> :
 
     fun bindCandidateUiViewHolder(holder: CandidateViewHolder) {
         holder.itemView.setOnClickListener {
-            fcitx.launchOnReady { it.select(holder.idx) }
+            // Snapshot both the slot and word; a queued key event may replace the list first.
+            val candidateIndex = holder.idx
+            val candidate = holder.candidate
+            if (candidateIndex >= 0) {
+                service.postFcitxJob {
+                    if (candidate.matchesCandidateSnapshot(getCandidates(candidateIndex, 1).firstOrNull())) {
+                        select(candidateIndex)
+                    }
+                }
+            }
         }
         holder.itemView.setOnLongClickListener {
-            inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
+            val candidateIndex = holder.idx
+            val candidate = holder.candidate
+            if (candidateIndex >= 0) {
+                inputView.showCandidateActionMenu(candidateIndex, candidate, holder.ui.root)
+            }
             true
         }
     }

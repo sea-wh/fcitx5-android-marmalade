@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxEvent
-import org.fcitx.fcitx5.android.daemon.launchOnReady
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.BooleanKey.ExpandedCandidatesEmpty
 import org.fcitx.fcitx5.android.input.bar.ExpandButtonStateMachine.TransitionEvent.ExpandedCandidatesUpdated
@@ -93,10 +92,23 @@ class HorizontalCandidateComponent :
                     flexGrow = layoutFlexGrow
                 }
                 holder.itemView.setOnClickListener {
-                    fcitx.launchOnReady { it.select(holder.idx) }
+                    // Snapshot both the slot and word; a queued key event may replace the list first.
+                    val candidateIndex = holder.idx
+                    val candidate = holder.candidate
+                    if (candidateIndex >= 0) {
+                        inputView.service.postFcitxJob {
+                            if (candidate.matchesCandidateSnapshot(getCandidates(candidateIndex, 1).firstOrNull())) {
+                                select(candidateIndex)
+                            }
+                        }
+                    }
                 }
                 holder.itemView.setOnLongClickListener {
-                    inputView.showCandidateActionMenu(holder.idx, holder.candidate.text, holder.ui.root)
+                    val candidateIndex = holder.idx
+                    val candidate = holder.candidate
+                    if (candidateIndex >= 0) {
+                        inputView.showCandidateActionMenu(candidateIndex, candidate, holder.ui.root)
+                    }
                     true
                 }
             }
@@ -186,7 +198,6 @@ class HorizontalCandidateComponent :
                 layoutFlexGrow = if (candidates.size < maxSpanCount) 0f else 1f
                 // [^1] total candidates count < maxSpanCount
                 secondLayoutPassNeeded = candidates.size < maxSpanCount
-                secondLayoutPassDone = false
             }
             AlwaysFillWidth -> {
                 layoutMinWidth = 0
@@ -197,6 +208,7 @@ class HorizontalCandidateComponent :
         val layoutChanged = oldMinWidth != layoutMinWidth ||
             oldFlexGrow != layoutFlexGrow || oldSecondPass != secondLayoutPassNeeded
         if (sameCandidates && sameTotal && !layoutChanged) return
+        if (!sameCandidates || layoutChanged) secondLayoutPassDone = false
         // A new count or sizing policy can affect flexbox's second pass.
         adapter.updateCandidates(candidates, total, forceRebind = layoutChanged)
         if (sameCandidates && !layoutChanged) refreshExpanded(view.childCount)

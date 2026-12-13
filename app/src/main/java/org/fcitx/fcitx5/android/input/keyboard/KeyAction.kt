@@ -41,6 +41,8 @@ sealed class KeyAction {
 
     data object T9SpaceAction : KeyAction()
 
+    data object TextSpaceAction : KeyAction()
+
     data object SpaceLongPressAction : KeyAction()
 
     data object ResetCompositionAction : KeyAction()

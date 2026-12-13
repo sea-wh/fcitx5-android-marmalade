@@ -1,8 +1,17 @@
 diff --git a/im/pinyin/pinyin.cpp b/im/pinyin/pinyin.cpp
-index 7047c16..b041883 100644
+index 7047c16..f9a32c5 100644
 --- a/im/pinyin/pinyin.cpp
 +++ b/im/pinyin/pinyin.cpp
-@@ -61,6 +61,7 @@
+@@ -20,6 +20,8 @@
+ #include "workerthread.h"
+ #include <algorithm>
+ #include <cassert>
++#include <chrono>
++#include <cmath>
+ #include <cstddef>
+ #include <cstdint>
+ #include <ctime>
+@@ -61,6 +63,7 @@
  #include <filesystem>
  #include <fstream>
  #include <functional>
@@ -10,7 +19,7 @@ index 7047c16..b041883 100644
  #include <future>
  #include <ios>
  #include <istream>
-@@ -424,6 +425,7 @@ std::pair<Text, Text> PinyinEngine::preedit(InputContext *inputContext) const {
+@@ -424,6 +427,7 @@ std::pair<Text, Text> PinyinEngine::preedit(InputContext *inputContext) const {
      // Use const ref to avoid accidentally change anything.
      const auto &context = state->context_;
      auto preeditWithCursor = context.preeditWithCursor();
@@ -18,7 +27,7 @@ index 7047c16..b041883 100644
      // client preedit can be empty/pinyin/preview depends on config
      Text clientPreedit;
      Text preedit;
-@@ -468,9 +470,9 @@ PinyinEngine::preeditCommitString(InputContext *inputContext) const {
+@@ -468,9 +472,9 @@ PinyinEngine::preeditCommitString(InputContext *inputContext) const {
      const auto &userInput = context.userInput();
      const auto selectedLength = context.selectedLength();
  
@@ -31,7 +40,7 @@ index 7047c16..b041883 100644
  }
  
  void PinyinEngine::updatePreedit(InputContext *inputContext) const {
-@@ -525,6 +527,283 @@ void PinyinEngine::updatePuncCandidate(
+@@ -525,6 +529,424 @@ void PinyinEngine::updatePuncCandidate(
      inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
  }
  
@@ -180,18 +189,159 @@ index 7047c16..b041883 100644
 +    return index;
 +}
 +
++// The system dictionary is immutable after loading. Build the bounded index
++// on the existing engine worker, never on the keystroke/UI path. No user
++// dictionary or network access is needed.
++struct T9DictionaryIndex {
++    struct Entry {
++        std::string word;
++        std::string spelling;
++        float score;
++    };
++    using Bucket = std::vector<Entry>;
++    static constexpr size_t maxInitials = 10;
++    static constexpr size_t maxInitialBuckets = 48000;
++    static constexpr size_t maxFullBuckets = 48000;
++    std::unordered_map<std::string, Bucket> initials;
++    std::unordered_map<std::string, Bucket> full;
++
++    static bool better(const Entry &a, const Entry &b) {
++        if (a.score != b.score) return a.score > b.score;
++        return std::tie(a.word, a.spelling) < std::tie(b.word, b.spelling);
++    }
++
++    static void add(Bucket &bucket, Entry entry, size_t limit) {
++        auto same = std::find_if(bucket.begin(), bucket.end(), [&](const Entry &e) {
++            return e.word == entry.word;
++        });
++        if (same != bucket.end()) {
++            if (better(entry, *same)) *same = std::move(entry);
++            return;
++        }
++        if (bucket.size() < limit) {
++            bucket.push_back(std::move(entry));
++            return;
++        }
++        auto worst = std::max_element(bucket.begin(), bucket.end(), better);
++        if (better(entry, *worst)) *worst = std::move(entry);
++    }
++
++    static std::shared_ptr<const T9DictionaryIndex> build(
++        const libime::PinyinTrie &trie,
++        std::shared_ptr<const libime::StaticLanguageModelFile> modelFile) {
++        auto result = std::make_shared<T9DictionaryIndex>();
++        libime::LanguageModel model(std::move(modelFile));
++        std::string buffer;
++        size_t scanned = 0;
++        const auto started = std::chrono::steady_clock::now();
++        result->initials.reserve(8192);
++        result->full.reserve(8192);
++        trie.foreach([&](float cost, size_t length, libime::PinyinTrie::position_type pos) {
++            ++scanned;
++            trie.suffix(buffer, length, pos);
++            // LibIME PinyinDictionary encodes each syllable in two bytes,
++            // followed by '!' and the UTF-8 word (see saveText).
++            const auto sep = buffer.find('!');
++            if (sep == std::string::npos || sep < 4 || sep > maxInitials * 2 || sep % 2)
++                return true;
++            const auto spelling = libime::PinyinEncoder::decodeFullPinyin(buffer.data(), sep);
++            const std::string_view word(buffer.data() + sep + 1, buffer.size() - sep - 1);
++            if (word.empty() || spelling.empty()) return true;
++            std::string code;
++            bool start = true;
++            for (char c : spelling) {
++                if (c == '\'') { start = true; continue; }
++                if (start) { code += c; start = false; }
++            }
++            code = t9Digits(code);
++            if (code.size() < 2 || code.size() > maxInitials) return true;
++            const float score = model.singleWordScore(word) + cost;
++            if (!std::isfinite(score)) return true;
++            Entry entry{std::string(word), spelling, score};
++            if (result->initials.size() < maxInitialBuckets || result->initials.contains(code))
++                add(result->initials[code], entry, code.size() <= 6 ? 12 : 6);
++            // Limit correction to relatively common short words; exact
++            // decoding remains authoritative, and alternatives never auto-commit.
++            if (code.size() <= 4 && score >= -6.5f) {
++                const auto fullCode = t9Digits(spelling);
++                if (fullCode.size() >= 4 && fullCode.size() <= 13 &&
++                    (result->full.size() < maxFullBuckets || result->full.contains(fullCode)))
++                    add(result->full[fullCode], std::move(entry), 2);
++            }
++            return true;
++        });
++        for (auto &[_, bucket] : result->initials)
++            std::sort(bucket.begin(), bucket.end(), better);
++        for (auto &[_, bucket] : result->full)
++            std::sort(bucket.begin(), bucket.end(), better);
++        size_t entries = 0, stringBytes = 0;
++        for (const auto *index : {&result->initials, &result->full}) {
++            for (const auto &[code, bucket] : *index) {
++                stringBytes += code.capacity();
++                entries += bucket.size();
++                for (const auto &entry : bucket)
++                    stringBytes += entry.word.capacity() + entry.spelling.capacity();
++            }
++        }
++        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
++            std::chrono::steady_clock::now() - started).count();
++        FCITX_LOGC(pinyin, Info) << "T9 dictionary index: scanned=" << scanned
++                       << " initials=" << result->initials.size()
++                       << " full=" << result->full.size()
++                       << " entries=" << entries << " stringBytes=" << stringBytes
++                       << " buildMs=" << elapsed;
++        return result;
++    }
++
++    // Single edit only: adjacent key substitution, one repeated/missing key,
++    // or a transposition. Do not re-run the segmentation graph for each edit.
++    static std::unordered_set<std::string> corrections(const std::string &code) {
++        std::unordered_set<std::string> variants;
++        auto adjacent = [](char a, char b) {
++            int x = a - '1', y = b - '1';
++            return std::abs(x / 3 - y / 3) + std::abs(x % 3 - y % 3) == 1;
++        };
++        for (size_t i = 0; i < code.size(); ++i) {
++            auto removed = code;
++            removed.erase(i, 1);
++            variants.insert(std::move(removed));
++            if (i + 1 < code.size() && code[i] != code[i + 1]) {
++                auto swapped = code;
++                std::swap(swapped[i], swapped[i + 1]);
++                variants.insert(std::move(swapped));
++            }
++            for (char digit = '2'; digit <= '9'; ++digit) {
++                if (adjacent(code[i], digit)) {
++                    auto changed = code;
++                    changed[i] = digit;
++                    variants.insert(std::move(changed));
++                }
++            }
++        }
++        for (size_t i = 0; i <= code.size(); ++i)
++            for (char digit = '2'; digit <= '9'; ++digit) {
++                auto inserted = code;
++                inserted.insert(i, 1, digit);
++                variants.insert(std::move(inserted));
++            }
++        variants.erase(code);
++        return variants;
++    }
++};
++
 +// Preserve real pinyin when selecting a shortcut, so the existing learning
 +// and context prediction logic receives an ordinary word with encoded pinyin.
 +class T9ShortCandidateWord final : public PinyinAbstractCandidateWord {
 +public:
 +    T9ShortCandidateWord(PinyinEngine *engine, size_t length,
-+                         CandidateOrder order, const T9ShortEntry &entry)
++                         CandidateOrder order, const T9ShortEntry &entry,
++                         bool correction = false)
 +        : PinyinAbstractCandidateWord(length, order), engine_(engine) {
 +        const auto encoded = libime::PinyinEncoder::encodeFullPinyinWithFlags(
 +            entry.spelling, libime::PinyinFuzzyFlag::VE_UE);
 +        encoded_.assign(encoded.begin(), encoded.end());
 +        setText(Text(std::string(entry.word)));
-+        setComment(Text("简拼"));
++        setComment(Text(correction ? "纠错" : "简拼"));
 +    }
 +    void select(InputContext *inputContext) const override {
 +        auto *state = inputContext->propertyFor(&engine_->factory());
@@ -315,10 +465,11 @@ index 7047c16..b041883 100644
  void PinyinEngine::updateUI(InputContext *inputContext) {
      auto *state = inputContext->propertyFor(&factory_);
      inputContext->inputPanel().reset();
-@@ -552,6 +831,27 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+@@ -552,7 +974,31 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
          auto &inputPanel = inputContext->inputPanel();
          // Update candidate
          const auto &pinyinCandidates = context.candidatesToCursor();
+-        if (pinyinCandidates.empty()) {
 +        const auto rawT9 = context.userInput().substr(context.selectedLength());
 +        const bool t9Active = isT9Composition(rawT9);
 +        if (t9Active) {
@@ -340,10 +491,14 @@ index 7047c16..b041883 100644
 +                inputPanel.setAuxUp(Text(context.selectedSentence() + fallback));
 +            }
 +        }
-         if (pinyinCandidates.empty()) {
++        // A failed native decode must not prevent the pure T9 fallback from
++        // offering indexed shortcuts and corrections. Other input modes are unchanged.
++        if (pinyinCandidates.empty() && (!t9Active || rawT9.find('|') != std::string::npos ||
++            context.selectedLength() != 0 || context.cursor() != context.size())) {
              break;
          }
-@@ -607,6 +907,35 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+ 
+@@ -607,8 +1053,105 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
          } while (false);
          /// }}}
  
@@ -376,10 +531,99 @@ index 7047c16..b041883 100644
 +            }
 +        }
 +
++        // Supplement native decoding while keeping its first candidate.
++        // Rank a small shortlist using one context snapshot plus code-aware local history.
++        if (t9DictionaryIndex_ && t9Active && selectedLength == 0 && fullResult &&
++            rawT9.size() >= 2 && rawT9.size() <= 12 &&
++            rawT9.find('|') == std::string::npos) {
++            using Entry = T9DictionaryIndex::Entry;
++            auto addRanked = [&](std::vector<const Entry *> entries, bool correction, size_t limit) {
++                const bool sensitive = inputContext->capabilityFlags().testAny(
++                    CapabilityFlag::PasswordOrSensitive);
++                const auto lmState = context.state();
++                std::vector<std::pair<float, const Entry *>> ranked;
++                ranked.reserve(entries.size());
++                for (auto *e : entries) {
++                    float rank = e->score;
++                    if (!sensitive) {
++                        rank += ime_->model()->singleWordScore(lmState, e->word);
++                        try {
++                            const auto encoded = libime::PinyinEncoder::encodeFullPinyinWithFlags(
++                                e->spelling, libime::PinyinFuzzyFlag::VE_UE);
++                            const auto code = std::string_view(encoded.data(), encoded.size());
++                            const auto freq = ime_->model()->history().unigramFrequency({e->word, code});
++                            rank += std::min(2.5f, std::log1p(std::max(0.0f, freq)));
++                        } catch (const std::invalid_argument &) {}
++                    }
++                    if (std::isfinite(rank)) ranked.emplace_back(rank, e);
++                }
++                std::sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) {
++                    if (a.first != b.first) return a.first > b.first;
++                    return T9DictionaryIndex::better(*a.second, *b.second);
++                });
++                size_t added = 0;
++                for (const auto &[_, e] : ranked) {
++                    if (added >= limit) break;
++                    if (customCandidateMap.contains(e->word) ||
++                        context.candidatesToCursorSet().contains(e->word)) continue;
++                    try {
++                        customCandidateMap.emplace(e->word,
++                            std::make_unique<T9ShortCandidateWord>(
++                                this, rawT9.size(),
++                                CandidateOrder{(pinyinCandidates.empty() ? 0U : (correction ? 5U : 3U)) + added,
++                                               customCandidateMap.size()},
++                                T9ShortEntry{e->word, e->spelling}, correction));
++                        ++added;
++                    } catch (const std::invalid_argument &) {}
++                }
++            };
++            if (rawT9.size() <= T9DictionaryIndex::maxInitials) {
++                const auto it = t9DictionaryIndex_->initials.find(rawT9);
++                if (it != t9DictionaryIndex_->initials.end()) {
++                    std::vector<const Entry *> entries;
++                    for (const auto &e : it->second) entries.push_back(&e);
++                    addRanked(std::move(entries), false, 3);
++                }
++            }
++            // A wrong key can still decode to a different valid word. Keep
++            // exact candidates ahead, but allow two explicitly marked alternatives.
++            // Also handles the native empty-list case without calling front().
++            if (rawT9.size() >= 4) {
++                std::vector<const Entry *> entries;
++                for (const auto &variant : T9DictionaryIndex::corrections(rawT9)) {
++                    const auto it = t9DictionaryIndex_->full.find(variant);
++                    if (it != t9DictionaryIndex_->full.end())
++                        for (const auto &e : it->second) entries.push_back(&e);
++                }
++                addRanked(std::move(entries), true, 2);
++            }
++        }
++
          /// Create cloud candidate. {{{
-         if (*config_.cloudPinyinEnabled && cloudpinyin() &&
+-        if (*config_.cloudPinyinEnabled && cloudpinyin() &&
++        if (!pinyinCandidates.empty() && !t9Active && *config_.cloudPinyinEnabled && cloudpinyin() &&
              !inputContext->capabilityFlags().testAny(
-@@ -850,7 +1179,24 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+                 CapabilityFlag::PasswordOrSensitive) &&
+             fullResult) {
+@@ -636,7 +1179,7 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+         /// Create spell candidate {{{
+         auto [parsedPy, parsedPyCursor] = state->context_.preeditWithCursor(
+             libime::PinyinPreeditMode::RawText);
+-        if (*config_.spellEnabled && spell() &&
++        if (!pinyinCandidates.empty() && !t9Active && *config_.spellEnabled && spell() &&
+             parsedPyCursor >= selectedSentence.size() &&
+             selectedLength <= context.cursor()) {
+             auto [hasUpper, engNess] =
+@@ -708,6 +1251,8 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+         }
+         /// }}}
+ 
++        if (pinyinCandidates.empty() && customCandidateMap.empty()) break;
++
+         const auto candidateCompare = [](const auto &lhs, const auto &rhs) {
+             return lhs->sortOrder() < rhs->sortOrder();
+         };
+@@ -850,7 +1395,24 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
              std::make_unique<PinyinTabbedCandidateList>(this, inputContext,
                                                          candidateList.get()));
          inputPanel.setCandidateList(std::move(candidateList));
@@ -405,7 +649,30 @@ index 7047c16..b041883 100644
      inputContext->updatePreedit();
      inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
  }
-@@ -2087,6 +2433,101 @@ void PinyinEngine::keyEvent(const InputMethodEntry &entry, KeyEvent &event) {
+@@ -904,6 +1466,22 @@ PinyinEngine::PinyinEngine(Instance *instance)
+                            LIBIME_INSTALL_PKGDATADIR "/sc.dict",
+                            libime::PinyinDictFormat::Binary);
+     }
++    // The worker is joined before ime_ is destroyed. SystemDict is never
++    // modified after loading, unlike the personal and extra dictionaries.
++    auto *systemTrie = ime_->dict()->trie(libime::PinyinDictionary::SystemDict);
++    auto modelFile = ime_->model()->languageModelFile();
++    std::packaged_task<std::shared_ptr<const T9DictionaryIndex>()> t9Task(
++        [systemTrie, modelFile = std::move(modelFile)] {
++            return T9DictionaryIndex::build(*systemTrie, modelFile);
++        });
++    persistentTask_.push_back(worker_.addTask(std::move(t9Task),
++        [this](std::shared_future<std::shared_ptr<const T9DictionaryIndex>> &future) {
++            try {
++                t9DictionaryIndex_ = future.get();
++            } catch (const std::exception &e) {
++                PINYIN_ERROR() << "T9 dictionary index failed: " << e.what();
++            }
++        }));
+     prediction_.setUserLanguageModel(ime_->model());
+     prediction_.setPinyinDictionary(ime_->dict());
+ 
+@@ -2087,6 +2665,101 @@ void PinyinEngine::keyEvent(const InputMethodEntry &entry, KeyEvent &event) {
              return utf8::UCS4ToUTF8(keyChr.get());
          }).share();
  
@@ -507,3 +774,23 @@ index 7047c16..b041883 100644
      // 2nd/3rd selection is allowed to be modifier only, handle them before we
      // skip the release.
      if (handle2nd3rdSelection(event)) {
+diff --git a/im/pinyin/pinyin.h b/im/pinyin/pinyin.h
+index d96fc1c..ba52fe6 100644
+--- a/im/pinyin/pinyin.h
++++ b/im/pinyin/pinyin.h
+@@ -371,6 +371,7 @@ FCITX_CONFIGURATION(
+ struct EventSourceTime;
+ class CandidateList;
+ class PinyinEngine;
++struct T9DictionaryIndex;
+ 
+ enum class PinyinMode { Normal, ForgetCandidate, Punctuation };
+ 
+@@ -505,6 +506,7 @@ private:
+     PinyinEngineConfig config_;
+     PinyinEngineConfig pyConfig_;
+     std::unique_ptr<libime::PinyinIME> ime_;
++    std::shared_ptr<const T9DictionaryIndex> t9DictionaryIndex_;
+     std::vector<std::regex> quickphraseTriggerRegex_;
+     KeyList selectionKeys_;
+     KeyList numpadSelectionKeys_;

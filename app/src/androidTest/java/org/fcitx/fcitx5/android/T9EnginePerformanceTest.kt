@@ -102,7 +102,7 @@ class T9EnginePerformanceTest {
 
             // Use varied phrases, not only the original easy two-character words.
             // Record misses rather than hide them or impose an unmeasured target.
-            suspend fun measure(group: String, cases: List<Pair<String, String>>) {
+            suspend fun measure(group: String, cases: List<Pair<String, String>>, minimumTop20: Int = 0) {
                 var first = 0
                 var five = 0
                 var twenty = 0
@@ -126,6 +126,7 @@ class T9EnginePerformanceTest {
                 }
                 val times = timings.sorted()
                 Log.i("T9Corpus", "$group total=${cases.size} top1=$first top5=$five top20=$twenty nonempty=$nonempty medianMs=${times[times.size/2]} p95Ms=${times[(times.lastIndex*0.95).toInt()]}")
+                assertTrue("$group top20=$twenty, minimum=$minimumTop20", twenty >= minimumTop20)
             }
             measure("words", listOf(
                 "早上好" to "zaoshanghao", "没问题" to "meiwenti",
@@ -149,7 +150,57 @@ class T9EnginePerformanceTest {
                 "你好" to "nh", "谢谢" to "xx", "中国" to "zg",
                 "我们" to "wm", "明天" to "mt", "输入法" to "srf",
                 "没问题" to "mwt", "数据库" to "sjk"
-            ))
+            ), minimumTop20 = 8)
+
+            measure("extended_initials", listOf(
+                "人工智能" to "rgzn", "软件开发" to "rjkf",
+                "中华人民共和国" to "zhrmghg", "工作安排" to "gzap",
+                "计算机网络" to "jsjwl", "项目管理" to "xmgl",
+                "输入法设置" to "srfsz", "信息技术" to "xxjs"
+            ), minimumTop20 = 2)
+            measure("correction", listOf(
+                "你好" to "njhao", "谢谢" to "xiexiee",
+                "明天" to "mngtian", "数据库" to "shujkku",
+                "输入法" to "shurufaa"
+            ), minimumTop20 = 1)
+
+            // Nine-key space uses the same native select(0) as the first candidate tap.
+            fcitx.reset()
+            var insertedSpaces = 0
+            org.fcitx.fcitx5.android.input.keyboard.handleT9Space(
+                hasComposition = fcitx.clientPreeditCached.isNotEmpty() || fcitx.inputPanelCached.preedit.isNotEmpty(),
+                selectFirst = { fcitx.select(0) },
+                preserveComposition = { fail("Unexpected failed native selection") },
+                insertSpace = { insertedSpaces++ }
+            )
+            assertEquals("No candidates must fall back to one space", 1, insertedSpaces)
+            for (c in digits("nihao")) {
+                fcitx.sendKey(c.toString(), states = KeyState.Virtual.state or KeyState.Alt.state)
+            }
+            val firstWord = fcitx.getCandidates(0, 20).first().text
+            val spaceCommit = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5000) { fcitx.eventFlow.filterIsInstance<FcitxEvent.CommitStringEvent>().first() }
+            }
+            org.fcitx.fcitx5.android.input.keyboard.handleT9Space(
+                hasComposition = fcitx.clientPreeditCached.isNotEmpty() || fcitx.inputPanelCached.preedit.isNotEmpty(),
+                selectFirst = { fcitx.select(0) },
+                preserveComposition = { fail("Unexpected failed native selection") },
+                insertSpace = { insertedSpaces++ }
+            )
+            assertEquals(firstWord, spaceCommit.await().data.text)
+            assertEquals("Selection must not append a space", 1, insertedSpaces)
+            Log.i("T9Corpus", "space confirms first candidate=$firstWord")
+            // A native prediction can be visible after a commit. A second
+            // space must not consume it, even if select(0) would succeed.
+            var accidentalSelections = 0
+            org.fcitx.fcitx5.android.input.keyboard.handleT9Space(
+                hasComposition = fcitx.clientPreeditCached.isNotEmpty() || fcitx.inputPanelCached.preedit.isNotEmpty(),
+                selectFirst = { accidentalSelections++; fcitx.select(0) },
+                preserveComposition = { fail("Idle prediction is not composition") },
+                insertSpace = { insertedSpaces++ }
+            )
+            assertEquals(0, accidentalSelections)
+            assertEquals(2, insertedSpaces)
 
             // Verify selecting a shortcut commits the complete word, not a digit
             // prefix or an unrelated normal-pinyin candidate.
@@ -195,6 +246,7 @@ class T9EnginePerformanceTest {
             }
             val after = feedLearningWord().indexOf("谢谢") + 1
             Log.i("T9Corpus", "learning word=谢谢 before=$before after=$after selections=3")
+            assertTrue("Learning must not worsen ranking: $before -> $after", before > 0 && after in 1..before)
         } finally {
             fcitx.reset()
             fcitx.focus(false)

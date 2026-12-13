@@ -81,9 +81,9 @@ class TextKeyboard(
                 BackspaceKey()
             ),
             listOf(
-                LayoutSwitchKey("?123", ""),
+                LayoutSwitchKey("?123", T9NumberKeyboard.Name),
                 CommaKey(0.1f, KeyDef.Appearance.Variant.Alternative),
-                SpaceKey(KeyAction.T9SpaceAction),
+                SpaceKey(KeyAction.TextSpaceAction),
                 SymbolKey(".", 0.1f, KeyDef.Appearance.Variant.Alternative),
                 LanguageTextKey(),
                 ReturnKey()

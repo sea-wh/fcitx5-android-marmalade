@@ -39,6 +39,16 @@ class SpaceVoiceHoldGestureTest {
         assertTrue(hold.triggered)
     }
 
+    @Test fun deliberateHorizontalSwipeOnlyBeforeVoiceStarts() {
+        val hold = SpaceVoiceHoldGesture()
+        hold.down(100f, 100f)
+        assertFalse(hold.movedHorizontally(112f, 100f, 24f))
+        assertFalse(hold.movedHorizontally(140f, 50f, 24f))
+        assertTrue(hold.movedHorizontally(140f, 105f, 24f))
+        hold.trigger { 42L }
+        assertFalse(hold.movedHorizontally(180f, 100f, 24f))
+    }
+
     @Test fun missingPermissionOrModelDoesNotStopAnotherSession() {
         val hold = SpaceVoiceHoldGesture()
         hold.down(100f)

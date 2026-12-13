@@ -91,12 +91,13 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
 
     private val touchSlop: Float = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
     private val spaceVoiceHold = SpaceVoiceHoldGesture()
+    private var voiceCursorSwipe = false
     private val voiceCancelDistance = 48f * resources.displayMetrics.density
     private var voiceHoldStart: (() -> Long?)? = null
     private var voiceHoldFinish: ((Long, Boolean) -> Unit)? = null
 
     fun configureVoiceHold(start: (() -> Long?)?, finish: ((Long, Boolean) -> Unit)?) {
-        if (start == null) cancelVoiceHold()
+        if (start == null && voiceHoldStart != null) cancelGestures()
         voiceHoldStart = start
         voiceHoldFinish = finish
     }
@@ -135,21 +136,16 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
         longPressTriggered = false
         longPressJob?.cancel()
         longPressJob = null
-        if (repeatEnabled) {
-            repeatStarted = false
-            repeatJob?.cancel()
-            repeatJob = null
-        }
-        if (swipeEnabled) {
-            if (swipeRepeatEnabled) {
-                swipeRepeatTriggered = false
-            }
-            swipeXUnconsumed = 0f
-            swipeYUnconsumed = 0f
-            swipeTotalX = 0
-            swipeTotalY = 0
-            gestureConsumed = false
-        }
+        repeatStarted = false
+        repeatJob?.cancel()
+        repeatJob = null
+        swipeRepeatTriggered = false
+        swipeXUnconsumed = 0f
+        swipeYUnconsumed = 0f
+        swipeTotalX = 0
+        swipeTotalY = 0
+        gestureConsumed = false
+        voiceCursorSwipe = false
         // double tap state should be preserved on touch up
     }
 
@@ -177,7 +173,8 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                 InputFeedbacks.hapticFeedback(this)
                 InputFeedbacks.soundEffect(soundEffect)
                 cancelVoiceHold()
-                spaceVoiceHold.down(y)
+                resetState()
+                spaceVoiceHold.down(y, x)
                 dispatchGestureEvent(GestureType.Down, x, y)
                 if (voiceHoldStart != null) {
                     parent?.requestDisallowInterceptTouchEvent(true)
@@ -233,7 +230,7 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                     }
                 }
                 dispatchGestureEvent(GestureType.Up, event.x, event.y)
-                val shouldPerformClick = !(voiceGestureConsumed || touchMovedOutside ||
+                val shouldPerformClick = !(voiceGestureConsumed || voiceCursorSwipe || touchMovedOutside ||
                         longPressTriggered ||
                         repeatStarted ||
                         swipeRepeatTriggered ||
@@ -263,16 +260,25 @@ open class CustomGestureView(ctx: Context) : FrameLayout(ctx) {
                     if (spaceVoiceHold.movedUp(y, voiceCancelDistance)) cancelVoiceHold()
                     return true
                 }
-                // Spacebar in push-to-talk mode must not turn a small finger
-                // movement into a cursor swipe or cancel its long-press timer.
-                if (voiceHoldStart != null) {
+                // Tiny movements keep the voice timer. An intentional horizontal
+                // swipe before recording starts can move the cursor, while
+                // upward movement cancels the pending hold.
+                if (voiceHoldStart != null && !voiceCursorSwipe) {
+                    if (touchMovedOutside) return true
                     if (spaceVoiceHold.movedUp(y, voiceCancelDistance)) {
                         touchMovedOutside = true
                         longPressJob?.cancel()
                         longPressJob = null
                         isPressed = false
+                        return true
                     }
-                    return true
+                    val threshold = maxOf(touchSlop * 2f, swipeThresholdX * 2f)
+                    if (!swipeEnabled || !spaceVoiceHold.movedHorizontally(x, y, threshold)) {
+                        return true
+                    }
+                    voiceCursorSwipe = true
+                    longPressJob?.cancel()
+                    longPressJob = null
                 }
                 if (!touchMovedOutside && !pointInView(x, y)) {
                     touchMovedOutside = true

@@ -70,11 +70,13 @@ class CommonKeyActionListener :
     // there should be a new fcitx API for this
     private suspend fun FcitxAPI.commitAndReset() {
         if (inputMethodEntryCached.languageCode.startsWith("zh")) {
-            // Chinese: select 1st candidate, except prediction candidates
-            if (clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()) {
-                // preedit not empty, maybe there are candidates to select ...
-                select(0)
-            }
+            // Chinese: select the first candidate only while pinyin is composing.
+            // If the engine has no selectable candidate, keep the visible raw pinyin.
+            selectFirstCandidateOrPreserveComposition(
+                hasComposition = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty(),
+                selectFirst = { select(0) },
+                preserveComposition = { service.finishComposing() }
+            )
         } else {
             // Other languages: commit preedit as-is
             service.finishComposing()
@@ -100,6 +102,18 @@ class CommonKeyActionListener :
                     sendKey(action.sym, action.states)
                 }
                 KeyAction.T9SpaceAction -> service.postFcitxJob {
+                    val composing = clientPreeditCached.isNotEmpty() || inputPanelCached.preedit.isNotEmpty()
+                    handleT9Space(
+                        hasComposition = composing,
+                        selectFirst = { select(0) },
+                        preserveComposition = { service.finishComposing() },
+                        insertSpace = {
+                            reset()
+                            service.lifecycleScope.launch { service.commitText(" ") }
+                        }
+                    )
+                }
+                KeyAction.TextSpaceAction -> service.postFcitxJob {
                     if (!inputMethodEntryCached.languageCode.startsWith("zh")) {
                         sendKey(KeySym(FcitxKeyMapping.FcitxKey_space), KeyStates.Virtual)
                     } else {

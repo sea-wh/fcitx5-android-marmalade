@@ -41,7 +41,7 @@ abstract class CandidateTabActionsAdapter(val theme: Theme, val indicatorStyle: 
         notifyDataSetChanged()
     }
 
-    abstract fun onTriggerTabAction(id: Int)
+    abstract fun onTriggerTabAction(action: CandidateAction)
 
     override fun getItemCount() = tabs.size
 
@@ -70,7 +70,7 @@ abstract class CandidateTabActionsAdapter(val theme: Theme, val indicatorStyle: 
             tabAction = tab
             ui.update(tab)
             ui.root.setOnClickListener {
-                onTriggerTabAction(tab.id)
+                onTriggerTabAction(tab)
             }
         }
 

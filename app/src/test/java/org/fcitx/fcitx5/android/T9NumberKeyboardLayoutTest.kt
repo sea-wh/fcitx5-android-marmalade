@@ -1,5 +1,8 @@
 package org.fcitx.fcitx5.android
 
+import org.fcitx.fcitx5.android.input.keyboard.BackspaceKey
+import org.fcitx.fcitx5.android.input.keyboard.NumberKeyboard
+import org.fcitx.fcitx5.android.input.keyboard.T9Keyboard
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef
 import org.fcitx.fcitx5.android.input.keyboard.T9NumberKeyboard
@@ -11,6 +14,13 @@ import org.junit.Test
 class T9NumberKeyboardLayoutTest {
     private fun KeyDef.hasPress(expected: KeyAction) =
         behaviors.any { it is KeyDef.Behavior.Press && it.action == expected }
+
+    @Test fun deleteKeyAlwaysAtTopRightOfNumericRows() {
+        listOf(T9Keyboard.Layout, T9NumberKeyboard.Layout, NumberKeyboard.Layout).forEach { layout ->
+            assertTrue(layout[0][4] is BackspaceKey)
+            assertEquals(1, layout.flatten().count { it is BackspaceKey })
+        }
+    }
 
     @Test fun matchesReferenceFiveColumnMatrix() {
         val layout = T9NumberKeyboard.Layout

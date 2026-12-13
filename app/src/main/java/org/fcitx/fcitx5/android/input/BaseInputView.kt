@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.CandidateWord
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.daemon.FcitxConnection
 import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -67,46 +68,63 @@ abstract class BaseInputView(
             }
         }
 
-    private fun triggerCandidateAction(idx: Int, actionIdx: Int) {
-        fcitx.runIfReady { triggerCandidateAction(idx, actionIdx) }
+    private fun triggerCandidateAction(idx: Int, candidate: CandidateWord, actionIdx: Int) {
+        service.postFcitxJob {
+            // The menu can outlive the candidate list it was opened for.
+            // Revalidate and trigger in the same serialized Fcitx job.
+            if (candidate.matchesCandidateSnapshot(getCandidates(idx, 1).firstOrNull())) {
+                triggerCandidateAction(idx, actionIdx)
+            }
+        }
     }
 
     private var candidateActionMenu: PopupMenu? = null
+    private var candidateActionMenuJob: Job? = null
+    private var candidateActionMenuRequestId = 0L
 
     val themedContext = context.withTheme(R.style.Theme_InputViewTheme)
 
-    fun showCandidateActionMenu(idx: Int, text: String, view: View) {
+    fun showCandidateActionMenu(idx: Int, candidate: CandidateWord, view: View) {
+        val requestId = ++candidateActionMenuRequestId
+        candidateActionMenuJob?.cancel()
         candidateActionMenu?.dismiss()
         candidateActionMenu = null
-        service.lifecycleScope.launch {
-            val actions = fcitx.runOnReady { getCandidateActions(idx) }
-            if (actions.isEmpty()) return@launch
-            InputFeedbacks.hapticFeedback(view, longPress = true)
-            candidateActionMenu = PopupMenu(themedContext, view).apply {
-                menu.add(buildSpannedString {
-                    bold {
-                        color(
-                            context.styledColorOrDefault(
-                                android.R.attr.colorAccent,
-                                theme.genericActiveForegroundColor
-                            )
-                        ) {
-                            append(text)
-                        }
-                    }
-                }).apply {
-                    isEnabled = false
-                }
-                actions.forEach { action ->
-                    menu.item(action.text) {
-                        triggerCandidateAction(idx, action.id)
-                    }
-                }
-                setOnDismissListener {
-                    candidateActionMenu = null
-                }
-                show()
+        candidateActionMenuJob = service.lifecycleScope.launch {
+            val actions = fcitx.runOnReady {
+                val current = getCandidates(idx, 1).firstOrNull()
+                if (candidate.matchesCandidateSnapshot(current)) getCandidateActions(idx)
+                else emptyArray()
             }
+            // Ignore stale requests and views recycled/detached while the native query ran.
+            if (requestId != candidateActionMenuRequestId || !view.isAttachedToWindow || actions.isEmpty()) {
+                return@launch
+            }
+            InputFeedbacks.hapticFeedback(view, longPress = true)
+            val menu = PopupMenu(themedContext, view)
+            menu.menu.add(buildSpannedString {
+                bold {
+                    color(
+                        context.styledColorOrDefault(
+                            android.R.attr.colorAccent,
+                            theme.genericActiveForegroundColor
+                        )
+                    ) {
+                        append(candidate.text)
+                    }
+                }
+            }).apply {
+                isEnabled = false
+            }
+            actions.forEach { action ->
+                menu.menu.item(action.text) {
+                    triggerCandidateAction(idx, candidate, action.id)
+                }
+            }
+            menu.setOnDismissListener {
+                if (candidateActionMenu === menu) candidateActionMenu = null
+            }
+            candidateActionMenu = menu
+            menu.show()
         }
     }
 
@@ -148,6 +166,11 @@ abstract class BaseInputView(
     }
 
     override fun onDetachedFromWindow() {
+        candidateActionMenuRequestId++
+        candidateActionMenuJob?.cancel()
+        candidateActionMenuJob = null
+        candidateActionMenu?.dismiss()
+        candidateActionMenu = null
         handleEvents = false
         super.onDetachedFromWindow()
     }

@@ -53,8 +53,12 @@ internal class T9QuickSymbolRail(
     ) {
         onPinyinChoice = onChoice
         if (pinyinChoices == choices) return
+        // Keep the user's browsed page if its anchor still exists after
+        // an asynchronous candidate refresh. New compositions start at page 0.
+        val anchor = if (page > 0) pinyinChoices?.getOrNull(page * 4)?.id else null
         pinyinChoices = choices
-        page = 0
+        val anchorIndex = anchor?.let { id -> choices?.indexOfFirst { it.id == id } } ?: -1
+        page = if (anchorIndex >= 0) anchorIndex / 4 else 0
         renderPage()
     }
 

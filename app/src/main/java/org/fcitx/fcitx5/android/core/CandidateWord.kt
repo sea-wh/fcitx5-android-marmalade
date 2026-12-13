@@ -11,6 +11,19 @@ data class CandidateWord @JvmOverloads constructor(
     val comment: String,
     val spaceBetweenComment: Boolean = true
 ) {
+    /**
+     * Compares the visible candidate identity with a fresh native snapshot.
+     * Bulk candidate adapters omit labels, so a missing label on either side
+     * is treated as unspecified while text/comment formatting must still match.
+     */
+    internal fun matchesCandidateSnapshot(other: CandidateWord?): Boolean {
+        if (other == null) return false
+        return text == other.text &&
+            comment == other.comment &&
+            spaceBetweenComment == other.spaceBetweenComment &&
+            (label.isBlank() || other.label.isBlank() || label == other.label)
+    }
+
     fun textWithComment(): String {
         return buildString {
             append(text)
