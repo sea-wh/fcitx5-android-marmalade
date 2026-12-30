@@ -96,6 +96,7 @@ open class PreeditUi(
         val hideNumericComposition = (isT9Layout && t9Metadata && inputPanel.auxUp.isNotEmpty()) || shouldHideT9NumericPreedit(
             isT9Layout = isT9Layout,
             preedit = inputPanel.preedit.toString(),
+            hasPinyinHint = inputPanel.auxUp.isNotEmpty(),
         )
         val displayUpString = if (hideNumericComposition) inputPanel.auxUp.toSpannedString(activeBkg) else upString
         val displayUpCursor = if (hideNumericComposition) -1 else upCursor
