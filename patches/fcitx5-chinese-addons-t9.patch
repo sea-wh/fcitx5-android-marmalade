@@ -623,28 +623,45 @@ index 7047c16..f9a32c5 100644
          const auto candidateCompare = [](const auto &lhs, const auto &rhs) {
              return lhs->sortOrder() < rhs->sortOrder();
          };
-@@ -850,7 +1395,24 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
+@@ -850,7 +1395,41 @@ void PinyinEngine::updateUI(InputContext *inputContext) {
              std::make_unique<PinyinTabbedCandidateList>(this, inputContext,
                                                          candidateList.get()));
          inputPanel.setCandidateList(std::move(candidateList));
 -    } while (0);
 +
 +        // Keep the best native candidate's spelling visible after locking.
++        // On long compositions no single candidate covers the whole code;
++        // fall back to the longest matching spelling prefix plus the
++        // remaining digits so the preedit hint never disappears entirely.
 +        if (t9Active) {
 +            const auto code = t9Digits(rawT9);
++            std::string bestSpelling;
++            size_t bestMatched = 0;
 +            for (const auto &candidate : pinyinCandidates) {
 +                auto spelling = context.candidateFullPinyin(candidate);
-+                if (!t9Digits(spelling).starts_with(code)) continue;
++                const auto digits = t9Digits(spelling);
++                size_t matched = 0;
++                while (matched < digits.size() && matched < code.size() &&
++                       digits[matched] == code[matched]) ++matched;
++                if (matched == 0 || matched <= bestMatched) continue;
 +                size_t letters = 0, end = 0;
 +                for (; end < spelling.size(); ++end) {
 +                    if (spelling[end] >= 'a' && spelling[end] <= 'z' &&
-+                        ++letters == code.size()) { ++end; break; }
++                        ++letters == matched) { ++end; break; }
 +                }
 +                spelling.resize(end);
 +                std::replace(spelling.begin(), spelling.end(), '\'', ' ');
-+                inputPanel.setAuxUp(Text(context.selectedSentence() + spelling));
-+                break;
++                bestSpelling = std::move(spelling);
++                bestMatched = matched;
++                if (bestMatched == code.size()) break;
 +            }
++            std::string hint = bestSpelling;
++            if (bestMatched < code.size()) {
++                if (!hint.empty()) hint += ' ';
++                hint += code.substr(bestMatched);
++            }
++            if (!hint.empty())
++                inputPanel.setAuxUp(Text(context.selectedSentence() + hint));
 +        }    } while (0);
      inputContext->updatePreedit();
      inputContext->updateUserInterface(UserInterfaceComponent::InputPanel);
